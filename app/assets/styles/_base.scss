@@ -1,0 +1,20 @@
+body {
+	margin: 0;
+	background: var(--app-background);
+	color: var(--app-text);
+	font-family: var(--font-body);
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+	font-family: var(--font-heading);
+	color: var(--app-primary);
+}
+
+::selection {
+	background: var(--app-primary);
+	color: var(--color-paper);
+}

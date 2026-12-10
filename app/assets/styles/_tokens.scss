@@ -1,0 +1,24 @@
+:root {
+	// Colours
+	--color-paper: #f5f2e9;
+	--color-white: #ffffff;
+	--color-moss: #344d40;
+	--color-brick: #a35d43;
+	--color-ink: #292d2a;
+	--color-muted: #656b63;
+	--color-border: #d9d8cf;
+
+	// Semantic colours
+	--app-background: var(--color-paper);
+	--app-text: var(--color-ink);
+	--app-primary: var(--color-moss);
+	--app-accent: var(--color-brick);
+
+	// Typography
+	--font-heading: "Fraunces", Georgia, serif;
+	--font-body: "Manrope", sans-serif;
+
+	// Geometry
+	--radius-default: 4px;
+	--radius-panel: 6px;
+}

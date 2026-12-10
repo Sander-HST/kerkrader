@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+@theme inline {
+	--color-paper: var(--app-background);
+	--color-primary: var(--app-primary);
+	--color-accent: var(--app-accent);
+	--color-ink: var(--app-text);
+
+	--font-heading: "Fraunces", Georgia, serif;
+	--font-body: "Manrope", sans-serif;
+}
