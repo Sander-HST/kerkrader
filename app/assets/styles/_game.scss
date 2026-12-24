@@ -445,8 +445,7 @@
 	background: #e8e5d8;
 }
 
-.game-map .leaflet-container,
-.game-map__fallback {
+.game-map__canvas {
 	width: 100%;
 	height: 400px;
 }
@@ -458,6 +457,8 @@
 
 .game-map__fallback {
 	display: grid;
+	width: 100%;
+	height: 100%;
 	place-items: center;
 	color: var(--color-muted);
 }
@@ -864,8 +865,7 @@
 		font-size: 0.72rem;
 	}
 
-	.game-map .leaflet-container,
-	.game-map__fallback {
+	.game-map__canvas {
 		height: min(60vh, 390px);
 		min-height: 300px;
 	}

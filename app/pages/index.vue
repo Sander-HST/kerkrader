@@ -15,6 +15,7 @@
 				class="button m-2 bg-primary text-paper hover:bg-accent p-4 rounded-lg"
 				>Speel de dagelijkse uitdaging.</router-link
 			>
+			<DevResetGame />
 		</main>
 		<footer class="flex flex-col text-center text-xs p-4">
 			<a href="https://kerkrade.nl" class="hover:underline"

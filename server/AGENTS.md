@@ -8,4 +8,4 @@ Follow the root [AGENTS.md](../AGENTS.md) and [Architecture](../docs/ARCHITECTUR
 - Keep DynamoDB operations behind `repositories/` and use the shared client in `utils/dynamodb.ts`. Use runtime configuration; do not hard-code table names, endpoints, or credentials in handlers.
 - Preserve least privilege: request only required table actions and avoid logging secrets, sensitive request bodies, or unrevealed answers.
 - The DynamoDB document client is initialized at module scope for Lambda execution-environment reuse. Do not create a new client per request without a concrete lifecycle reason; ensure resources are closed in standalone scripts/tests.
-- Coordinate changes to the game contract in `app/game/models.ts` with frontend owners. The server does not yet have a complete game/session repository or server-backed provider; document implementation status accurately.
+- Coordinate changes to the game contract in `app/game/models.ts` with frontend owners; document local and production implementation status accurately.

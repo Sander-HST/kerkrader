@@ -6,16 +6,18 @@
     "build": "nuxt build",
     "build:lambda": "node scripts/build-deployment.mjs lambda",
     "generate:static": "node scripts/build-deployment.mjs static",
-    "dev": "nuxt dev",
+    "dev": "node --env-file-if-exists=.env.example --env-file-if-exists=.env node_modules/nuxt/bin/nuxt.mjs dev",
     "generate": "nuxt generate",
     "lint": "eslint .",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
-    "db:init": "node --env-file-if-exists=.env scripts/init-dynamodb.mjs",
+    "db:init": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/init-dynamodb.mjs",
+    "db:seed": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/seed-dynamodb.mjs",
     "test": "npm run test:game && npm run test:db",
     "test:game": "node --experimental-strip-types --test tests/game.test.mjs",
-    "test:db": "node --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs"
+    "test:db": "node --env-file-if-exists=.env.example --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs",
+    "test:e2e": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/run-e2e.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1197.0",
@@ -50,6 +52,7 @@
     "vue-router": "^5.5.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.15.30",
     "sass": "^1.109.0",
     "vue-tsc": "^3.4.4"

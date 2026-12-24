@@ -15,8 +15,8 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Objective:** let a player complete a daily multi-round church-location challenge.
 - **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; satellite map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
 - **Acceptance criteria:** player can complete all challenge rounds, revisit progress during the daily challenge, see correct answer and per-round result only after guessing, and share a result without church answers.
-- **Dependencies:** application foundation and a defined mock provider contract.
-- **Status:** playable mock flow is implemented. Its five-record dataset repeats, imagery is placeholder art, and browser-side answer/scoring logic is not production-safe.
+- **Dependencies:** application foundation and a defined provider contract.
+- **Status:** local API-backed flow is implemented. Its five-record dataset repeats and imagery is placeholder art.
 
 ## 3. Church dataset and media
 
@@ -24,7 +24,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** verified church records, researched clues and historical context, licensed photographs and attribution, stable identifiers and location data.
 - **Acceptance criteria:** every published item has reviewed facts, permitted media usage, required attribution, usable image descriptions, and valid coordinates.
 - **Dependencies:** product decisions on curation/geographic scope and image/map sourcing.
-- **Status:** incomplete. Five hard-coded mock records exist, but all use the schematic placeholder image; the catalog repeats and is not a launch-ready content dataset.
+- **Status:** incomplete. Five local seed records exist, but all use the schematic placeholder image; the catalog repeats and is not a launch-ready content dataset.
 
 ## 4. Backend gameplay and persistence
 
@@ -32,7 +32,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** validated daily challenge and guess endpoints, server-authoritative game transitions/scoring, appropriate repository/data model, explicit public response shapes and error behavior.
 - **Acceptance criteria:** malformed and future-date requests are rejected; clients cannot choose answers/scores or repeat/skip transitions; unrevealed answers remain private; persistence works against local and configured DynamoDB.
 - **Dependencies:** shared contract alignment, content model, and product decisions on session persistence.
-- **Status:** scaffold only. Nitro routes, a DynamoDB client, a basic church repository, and a churches table exist. The daily route returns a date; the guess route is a placeholder; there is no complete gameplay/session implementation.
+- **Status:** implemented for local DynamoDB. Production needs a sessions table, TTL configuration, and least-privilege Lambda permissions in Terraform before deployment.
 
 ## 5. Frontend/backend integration
 
@@ -40,7 +40,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** asynchronous API-backed `GameProvider`, compatible typed contracts, loading/error handling, removal of production reliance on mock answer data.
 - **Acceptance criteria:** full daily game works through server calls; no answer coordinate or trusted score is shipped before reveal; game behavior has focused provider/API tests.
 - **Dependencies:** backend gameplay, contract agreement, and dataset.
-- **Status:** not integrated. A sync-or-async provider abstraction and mock provider exist; `useDailyGame` currently defaults to the mock.
+- **Status:** local API provider and server-authoritative progress are implemented. Production deployment remains unverified.
 
 ## 6. AWS deployment
 
@@ -48,7 +48,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** Lambda build, HTTP API, on-demand DynamoDB, private S3, CloudFront, DNS/TLS, Terraform state configuration, OIDC deployment workflow.
 - **Acceptance criteria:** authorized production deployment creates the intended resources, serves app and API through the custom domain, uses least-privilege IAM, and can be verified with smoke checks and operational alerts.
 - **Dependencies:** backend/frontend integration, release-ready assets and data, separately bootstrapped state and GitHub/AWS configuration, explicit production authorization.
-- **Status:** configured in Terraform and GitHub Actions; a production workflow builds artifacts, plans, then applies/publishes. Live provisioning and deployment have not been verified. The API/game integration remains incomplete.
+- **Status:** configured in Terraform and GitHub Actions, but the new session table and permissions are not configured. Live provisioning and deployment have not been verified.
 
 ## 7. Release readiness
 

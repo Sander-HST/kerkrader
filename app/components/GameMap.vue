@@ -1,45 +1,47 @@
 <template>
 	<div class="game-map" :class="{ 'game-map--locked': !allowGuess || reveal }">
-		<ClientOnly>
-			<LMap
-				:key="`${reveal}-${current}`"
-				:center="mapCenter"
-				:zoom="mapZoom"
-				:min-zoom="3"
-				:max-zoom="19"
-				:options="{ scrollWheelZoom: true, zoomControl: true }"
-				@click="handleMapClick"
-			>
-				<LTileLayer
-					:url="tileUrl"
-					:attribution="attribution"
-					layer-type="base"
-					name="Esri World Imagery"
-				/>
-				<LMarker
-					v-if="guess"
-					:lat-lng="[guess.lat, guess.lng]"
-				/>
-				<template v-if="reveal && result">
+		<div class="game-map__canvas">
+			<ClientOnly>
+				<LMap
+					:key="`${reveal}-${current}`"
+					:center="mapCenter"
+					:zoom="mapZoom"
+					:min-zoom="3"
+					:max-zoom="19"
+					:options="{ scrollWheelZoom: true, zoomControl: true, zoomAnimation: false }"
+					@click="handleMapClick"
+				>
+					<LTileLayer
+						:url="tileUrl"
+						:attribution="attribution"
+						layer-type="base"
+						name="Esri World Imagery"
+					/>
 					<LMarker
-						:lat-lng="[result.correctCoordinates.lat, result.correctCoordinates.lng]"
-					/>
-					<LPolyline
 						v-if="guess"
-						:lat-lngs="[
-							[guess.lat, guess.lng],
-							[result.correctCoordinates.lat, result.correctCoordinates.lng],
-						]"
-						:color="'#a35d43'"
-						:weight="3"
-						:dash-array="'7 8'"
+						:lat-lng="[guess.lat, guess.lng]"
 					/>
+					<template v-if="reveal && result">
+						<LMarker
+							:lat-lng="[result.correctCoordinates.lat, result.correctCoordinates.lng]"
+						/>
+						<LPolyline
+							v-if="guess"
+							:lat-lngs="[
+								[guess.lat, guess.lng],
+								[result.correctCoordinates.lat, result.correctCoordinates.lng],
+							]"
+							:color="'#a35d43'"
+							:weight="3"
+							:dash-array="'7 8'"
+						/>
+					</template>
+				</LMap>
+				<template #fallback>
+					<div class="game-map__fallback" role="status">Satellietkaart laden…</div>
 				</template>
-			</LMap>
-			<template #fallback>
-				<div class="game-map__fallback" role="status">Satellietkaart laden…</div>
-			</template>
-		</ClientOnly>
+			</ClientOnly>
+		</div>
 		<p class="game-map__help" aria-live="polite">
 			<template v-if="reveal">Jouw gok en de juiste plek staan op de kaart.</template>
 			<template v-else-if="guess">Tik op de kaart om je marker te verplaatsen.</template>
@@ -78,8 +80,8 @@ const props = defineProps<{
 const emit = defineEmits<{
 	guess: [coordinates: Coordinates];
 }>();
-const latitudeInput = ref("");
-const longitudeInput = ref("");
+const latitudeInput = ref<string | number>("");
+const longitudeInput = ref<string | number>("");
 
 const DEFAULT_TILE_URL =
 	"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -108,7 +110,7 @@ const mapZoom = computed(() => {
 	);
 });
 const validCoordinates = computed(() => {
-	if (!latitudeInput.value.trim() || !longitudeInput.value.trim()) return false;
+	if (!String(latitudeInput.value).trim() || !String(longitudeInput.value).trim()) return false;
 	const lat = Number(latitudeInput.value);
 	const lng = Number(longitudeInput.value);
 	return (
