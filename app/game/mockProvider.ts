@@ -92,6 +92,10 @@ const BASE_CHURCH_IDS = mockChurches.map(({ id }) => id);
 
 function dayOffset(date: string): number {
 	const [year, month, day] = date.split("-").map(Number);
+	if (year === undefined || month === undefined || day === undefined ||
+		![year, month, day].every(Number.isFinite)) {
+		throw new RangeError("Challenge date must contain a numeric year, month, and day.");
+	}
 	return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
@@ -121,7 +125,7 @@ function createRoundResult(church: MockChurch, guess: Coordinates): RoundResult 
 }
 
 export const mockGameProvider = {
-	getDailyChallenge(date): DailyChallenge {
+	getDailyChallenge(date: string): DailyChallenge {
 		const offset = ((dayOffset(date) % BASE_CHURCH_IDS.length) + BASE_CHURCH_IDS.length) % BASE_CHURCH_IDS.length;
 		const churchIds = [
 			...BASE_CHURCH_IDS.slice(offset),
@@ -131,7 +135,7 @@ export const mockGameProvider = {
 		return { id: `kerkrader-${date}`, date, churchIds };
 	},
 
-	startOrResumeGame(challenge, existing): GameSession {
+	startOrResumeGame(challenge: DailyChallenge, existing?: GameSession): GameSession {
 		if (existing && isValidGameSession(existing, challenge)) return existing;
 		return {
 			challengeId: challenge.id,
@@ -151,13 +155,14 @@ export const mockGameProvider = {
 		};
 	},
 
-	getCurrentChurch(session): ChurchPrompt | null {
+	getCurrentChurch(session: GameSession): ChurchPrompt | null {
 		if (session.state === "completed") return null;
-		const church = churchById.get(session.churchIds[session.roundIndex]);
+		const churchId = session.churchIds[session.roundIndex];
+		const church = churchId === undefined ? undefined : churchById.get(churchId);
 		return church ? { ...church.prompt } : null;
 	},
 
-	submitGuess(session, coordinates): GameSession {
+	submitGuess(session: GameSession, coordinates: Coordinates): GameSession {
 		if (session.state !== "guessing") {
 			throw new Error("A guess can only be submitted once per round.");
 		}
@@ -165,7 +170,8 @@ export const mockGameProvider = {
 			throw new RangeError("Guess coordinates must be valid latitude and longitude.");
 		}
 
-		const church = churchById.get(session.churchIds[session.roundIndex]);
+		const churchId = session.churchIds[session.roundIndex];
+		const church = churchId === undefined ? undefined : churchById.get(churchId);
 		if (!church) throw new Error("The current church is not available.");
 
 		const rounds = session.rounds.map((round, index) =>
@@ -186,15 +192,15 @@ export const mockGameProvider = {
 			draftGuess: null,
 			rounds,
 			totalScore: session.totalScore + result.score,
-		} satisfies GameProvider;
+		} satisfies GameSession;
 	},
 
-	getRevealResult(session): RoundResult | null {
+	getRevealResult(session: GameSession): RoundResult | null {
 		if (session.state !== "revealing" && session.state !== "completed") return null;
 		return session.rounds[session.roundIndex]?.result ?? null;
 	},
 
-	advanceToNextRound(session): GameSession {
+	advanceToNextRound(session: GameSession): GameSession {
 		if (session.state !== "revealing") {
 			throw new Error("A round can only advance after its answer is revealed.");
 		}
@@ -203,7 +209,7 @@ export const mockGameProvider = {
 				...session,
 				state: "completed",
 				completedAt: new Date().toISOString(),
-			};
+			} satisfies GameSession;
 		}
 
 		return {
@@ -213,7 +219,7 @@ export const mockGameProvider = {
 		};
 	},
 
-	getGameResult(session): GameResult | null {
+	getGameResult(session: GameSession): GameResult | null {
 		if (session.state !== "completed") return null;
 		const rounds = session.rounds.flatMap((round) => (round.result ? [round.result] : []));
 		if (rounds.length !== session.rounds.length) return null;
@@ -225,6 +231,6 @@ export const mockGameProvider = {
 			rounds,
 		};
 	},
-};
+} satisfies GameProvider;
 
 export const MOCK_CHALLENGE_SIZE = BASE_CHURCH_IDS.length;

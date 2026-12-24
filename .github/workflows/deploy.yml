@@ -35,7 +35,7 @@ jobs:
           cache: npm
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.10.5
+          terraform_version: 1.17.3
       - run: npm ci
       - run: npm run build:lambda
       - run: npm run generate:static
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.10.5
+          terraform_version: 1.17.3
       - uses: actions/download-artifact@v4
         with:
           name: production-plan-${{ github.sha }}

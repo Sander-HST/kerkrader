@@ -1,0 +1,68 @@
+# Agent guide
+
+## Project
+
+Kerkrader.nl is a Dutch-language daily church-geography guessing game. Players use a clue and church image to guess a location on a satellite map, reveal the answer, and compare distance-based points. The current playable flow uses mock data; see [Product](docs/PRODUCT.md) for scope and status.
+
+## Stack and structure
+
+- Nuxt 4, Vue 3, TypeScript, Nitro; Tailwind CSS 4 and Nuxt UI are installed. Existing styling also uses SCSS and CSS tokens.
+- Frontend and game domain: `app/` (pages, components, composables, game types/provider).
+- API and persistence: `server/` (Nitro handlers, repository, DynamoDB client).
+- AWS infrastructure: `infra/` (Terraform).
+- Tests and tooling: `tests/`, `scripts/`, `.github/workflows/`.
+- Public static assets: `public/`.
+
+Read [Architecture](docs/ARCHITECTURE.md) for boundaries and implementation status, [Development](docs/DEVELOPMENT.md) for setup and commands, and [Roadmap](docs/ROADMAP.md) for verified milestones.
+
+## Choose what to read
+
+- Product behavior, player experience, and unresolved product decisions: [docs/PRODUCT.md](docs/PRODUCT.md).
+- Frontend/gameplay UI: [app/AGENTS.md](app/AGENTS.md).
+- API, validation, and persistence: [server/AGENTS.md](server/AGENTS.md).
+- Terraform or AWS deployment: [infra/AGENTS.md](infra/AGENTS.md).
+- New agent work: [task template](docs/templates/agent-task.md) and [ADR index](docs/adr/README.md).
+
+## Development and validation
+
+Prerequisite: Node.js 22.22.3+ within Node 22, 24.15.0+ within Node 24, or Node 26+, and npm. See [Development](docs/DEVELOPMENT.md) for DynamoDB Local setup.
+
+```powershell
+npm ci
+npm run dev
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+`npm test` includes DynamoDB Local integration tests and needs the local table running. Use `npm run test:game` for game-logic tests without Docker. Deployment builds and safe Terraform validation are documented in [Development](docs/DEVELOPMENT.md).
+
+## Boundaries and conventions
+
+- Keep presentation in Vue components and gameplay transitions behind the typed `GameProvider`; share existing contracts in `app/game/models.ts` and coordinate changes with backend owners.
+- Treat the mock provider as local/demo behavior only: its answer data and score calculation are exposed to the browser. Production answer validation and scoring must be server-authoritative.
+- Keep server-only data and AWS access in `server/`; use runtime configuration rather than hard-coded environment-specific values.
+- Keep player-facing copy in Dutch and technical documentation in English. Follow existing formatting, types, localized copy, responsive layout, and accessible interaction patterns.
+- Do not add dependencies, restructure directories, or change shared config without a concrete need. Keep documentation consistent with checked-in code; label target architecture and unverified claims.
+
+## Security and infrastructure
+
+- Validate all untrusted request data on the server. Never trust client-supplied church IDs, answers, scores, or session state as authoritative.
+- Never commit credentials, secrets, real player data, or sensitive configuration. `.env.example` and `infra/terraform.tfvars.example` are templates; do not put real values in tracked files.
+- Use least-privilege AWS permissions. Do not provision, modify, or destroy live resources, deploy, or publish without explicit authorization.
+- Do not expose answer coordinates or unrevealed church identities through public API responses.
+
+## Parallel work
+
+- Inspect `git status` and the target files before editing. Stay within the assigned scope; never discard another contributor's changes.
+- Prefer separate branches or Git worktrees. Coordinate shared contracts before changing them and report likely merge conflicts.
+- Ownership: frontend/gameplay in `app/`; API/persistence in `server/`; cloud resources/deployment in `infra/` and deployment workflow; coordinate shared game contracts between `app/game/models.ts` and dependent API code; repository-wide guidance in `AGENTS.md` and `docs/`.
+- Changes to `package.json`, lockfiles, Nuxt/TypeScript configuration, workflows, and shared contracts need explicit coordination. Preserve compatibility where practical.
+- Do not merge, push, deploy, or introduce an agent orchestration framework without authorization.
+
+## Definition of done and handover
+
+- Implement only the agreed scope and preserve existing behavior unless a change is required.
+- Run the smallest relevant validation commands and report exact commands/results. Never imply an unrun test, build, or deployment passed.
+- Before completion, report: (1) summary, (2) created/modified files, (3) decisions/deviations, (4) validation commands, (5) validation results, (6) limitations, (7) integration/conflict risks, and (8) remaining work. Separate verified facts from assumptions. See the [task template](docs/templates/agent-task.md).
