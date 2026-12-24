@@ -1,0 +1,60 @@
+# Roadmap and implementation status
+
+This is a status snapshot, not a second task backlog. There are currently no GitHub issues in this repository. Update milestone status when code or project planning changes; do not infer completion from a plan, Terraform configuration, or an unverified deployment.
+
+## 1. Application foundation
+
+- **Objective:** provide a maintainable Nuxt app and repeatable local development.
+- **Deliverables:** Nuxt/Vue/TypeScript foundation, lint/typecheck/tests, map integration, local DynamoDB setup, CI validation.
+- **Acceptance criteria:** dependencies install reproducibly; app runs locally; lint, typecheck, game tests, DB integration, build, and Terraform validation complete successfully in CI.
+- **Dependencies:** none.
+- **Status:** substantially present in repository configuration and source. CI defines the checks; use [Development](DEVELOPMENT.md) for prerequisites and validation commands.
+
+## 2. Playable frontend MVP
+
+- **Objective:** let a player complete a daily multi-round church-location challenge.
+- **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; satellite map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
+- **Acceptance criteria:** player can complete all challenge rounds, revisit progress during the daily challenge, see correct answer and per-round result only after guessing, and share a result without church answers.
+- **Dependencies:** application foundation and a defined mock provider contract.
+- **Status:** playable mock flow is implemented. Its five-record dataset repeats, imagery is placeholder art, and browser-side answer/scoring logic is not production-safe.
+
+## 3. Church dataset and media
+
+- **Objective:** provide an accurate, varied, legally usable daily church catalog.
+- **Deliverables:** verified church records, researched clues and historical context, licensed photographs and attribution, stable identifiers and location data.
+- **Acceptance criteria:** every published item has reviewed facts, permitted media usage, required attribution, usable image descriptions, and valid coordinates.
+- **Dependencies:** product decisions on curation/geographic scope and image/map sourcing.
+- **Status:** incomplete. Five hard-coded mock records exist, but all use the schematic placeholder image; the catalog repeats and is not a launch-ready content dataset.
+
+## 4. Backend gameplay and persistence
+
+- **Objective:** move answer validation and scoring out of the browser and persist the required data through server boundaries.
+- **Deliverables:** validated daily challenge and guess endpoints, server-authoritative game transitions/scoring, appropriate repository/data model, explicit public response shapes and error behavior.
+- **Acceptance criteria:** malformed and future-date requests are rejected; clients cannot choose answers/scores or repeat/skip transitions; unrevealed answers remain private; persistence works against local and configured DynamoDB.
+- **Dependencies:** shared contract alignment, content model, and product decisions on session persistence.
+- **Status:** scaffold only. Nitro routes, a DynamoDB client, a basic church repository, and a churches table exist. The daily route returns a date; the guess route is a placeholder; there is no complete gameplay/session implementation.
+
+## 5. Frontend/backend integration
+
+- **Objective:** connect the playable UI to the server provider without exposing authoritative data.
+- **Deliverables:** asynchronous API-backed `GameProvider`, compatible typed contracts, loading/error handling, removal of production reliance on mock answer data.
+- **Acceptance criteria:** full daily game works through server calls; no answer coordinate or trusted score is shipped before reveal; game behavior has focused provider/API tests.
+- **Dependencies:** backend gameplay, contract agreement, and dataset.
+- **Status:** not integrated. A sync-or-async provider abstraction and mock provider exist; `useDailyGame` currently defaults to the mock.
+
+## 6. AWS deployment
+
+- **Objective:** serve static Nuxt output and Nitro API on the configured AWS serverless architecture.
+- **Deliverables:** Lambda build, HTTP API, on-demand DynamoDB, private S3, CloudFront, DNS/TLS, Terraform state configuration, OIDC deployment workflow.
+- **Acceptance criteria:** authorized production deployment creates the intended resources, serves app and API through the custom domain, uses least-privilege IAM, and can be verified with smoke checks and operational alerts.
+- **Dependencies:** backend/frontend integration, release-ready assets and data, separately bootstrapped state and GitHub/AWS configuration, explicit production authorization.
+- **Status:** configured in Terraform and GitHub Actions; a production workflow builds artifacts, plans, then applies/publishes. Live provisioning and deployment have not been verified. The API/game integration remains incomplete.
+
+## 7. Release readiness
+
+- **Objective:** ship a safe, accessible, operationally supportable public MVP.
+- **Deliverables:** production-quality content/assets, map provider/legal review, server-authoritative gameplay, tested responsive/accessibility experience, privacy/security review, deployment verification and support/rollback procedure.
+- **Acceptance criteria:** release candidate passes relevant automated and manual checks; licensed content and map terms are approved; production smoke checks pass; limitations and operational ownership are documented.
+- **Dependencies:** content, backend, integration, and authorized deployment milestones.
+- **Status:** not complete; multiple preceding milestones remain partial or unverified.
+

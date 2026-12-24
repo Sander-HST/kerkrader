@@ -1,6 +1,6 @@
 <template>
 	<figure class="church-photo">
-		<img :src="src" :alt="alt" />
+		<img :src="src" :alt="alt">
 		<figcaption>Mockfoto · echte kerkfoto volgt later</figcaption>
 	</figure>
 </template>
