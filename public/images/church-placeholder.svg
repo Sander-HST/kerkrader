@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 380" role="img" aria-labelledby="title desc">
+	<title id="title">Schematische mockfoto van een kerk</title>
+	<desc id="desc">Een eenvoudige illustratie van een kerk als tijdelijke afbeelding voor het spel.</desc>
+	<rect width="640" height="380" fill="#e8e5d8"/>
+	<circle cx="504" cy="82" r="44" fill="#d3b88f" opacity=".65"/>
+	<path d="M0 316c103-49 199-44 285-13 110 40 211-14 355-37v114H0V316Z" fill="#d4d7c7"/>
+	<path d="m321 79-46 65h30v45h32v-45h30l-46-65Z" fill="#a35d43"/>
+	<path d="M294 189h54v32h-54z" fill="#344d40"/>
+	<path d="m321 208-157 89v59h314v-59l-157-89Z" fill="#f5f2e9" stroke="#344d40" stroke-width="9" stroke-linejoin="round"/>
+	<path d="m164 297 157-89 157 89" fill="none" stroke="#344d40" stroke-width="9" stroke-linejoin="round"/>
+	<path d="M286 356v-56a35 35 0 0 1 70 0v56" fill="#a35d43" stroke="#344d40" stroke-width="8"/>
+	<path d="M202 310h44v42h-44zm194 0h44v42h-44z" fill="#d9d8cf" stroke="#344d40" stroke-width="7"/>
+</svg>

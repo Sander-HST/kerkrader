@@ -13,7 +13,8 @@
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
     "db:init": "node --env-file-if-exists=.env scripts/init-dynamodb.mjs",
-    "test": "npm run test:db",
+    "test": "npm run test:game && npm run test:db",
+    "test:game": "node --experimental-strip-types --test tests/game.test.mjs",
     "test:db": "node --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs"
   },
   "dependencies": {
