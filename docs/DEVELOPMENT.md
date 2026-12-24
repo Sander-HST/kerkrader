@@ -42,6 +42,8 @@ To verify persistence, upload an object, run `docker compose restart minio`, the
 
 Compose runs a short root-owned initialization service to make the named data directory writable by DynamoDB Local's unprivileged user. It does not remove existing data. MinIO data is stored in its own named volume.
 
+The local MinIO services use a digest-pinned public Chainguard image containing both `minio` and `mc`. The MinIO server runs as root in its container so it can use existing volumes created by the previous image; this is only for local development.
+
 ## Production media upload
 
 Production media is served from the private S3 media bucket through the site's CloudFront `/media/*` behavior. Use a separately authorized media-uploader identity with `s3:PutObject` scoped to `arn:aws:s3:::<media-bucket>/media/churches/*`; do not use the frontend deployment workflow or grant the Lambda role S3 access. The uploader role is intentionally not provisioned by this change.
