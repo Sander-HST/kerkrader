@@ -4,12 +4,21 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
+    "build:lambda": "node scripts/build-deployment.mjs lambda",
+    "generate:static": "node scripts/build-deployment.mjs static",
     "dev": "nuxt dev",
     "generate": "nuxt generate",
+    "lint": "eslint .",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "typecheck": "nuxt typecheck",
+    "db:init": "node --env-file-if-exists=.env scripts/init-dynamodb.mjs",
+    "test": "npm run test:db",
+    "test:db": "node --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/lib-dynamodb": "^3.1197.0",
     "@nuxt/a11y": "^1.0.0-alpha.1",
     "@nuxt/eslint": "^1.17.0",
     "@nuxt/image": "^2.2.1",

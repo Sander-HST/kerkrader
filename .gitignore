@@ -5,6 +5,15 @@
 .nitro
 .cache
 dist
+.deploy
+
+# Terraform state and generated deployment files
+.terraform
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+infra/lambda.zip
 
 # Node dependencies
 node_modules
