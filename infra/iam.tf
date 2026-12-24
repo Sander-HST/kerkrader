@@ -1,0 +1,322 @@
+data "aws_iam_policy_document" "lambda_assume_role" {
+	statement {
+		actions = ["sts:AssumeRole"]
+
+		principals {
+			type        = "Service"
+			identifiers = ["lambda.amazonaws.com"]
+		}
+	}
+}
+
+resource "aws_iam_role" "lambda" {
+	name               = "${local.name_prefix}-lambda"
+	assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+}
+
+data "aws_iam_policy_document" "lambda_runtime" {
+	statement {
+		sid       = "WriteFunctionLogs"
+		actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+		resources = ["${aws_cloudwatch_log_group.lambda.arn}:*"]
+	}
+
+	statement {
+		sid       = "AccessChurchesTable"
+		actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem"]
+		resources = [aws_dynamodb_table.churches.arn]
+	}
+}
+
+resource "aws_iam_role_policy" "lambda_runtime" {
+	name   = "${local.name_prefix}-lambda-runtime"
+	role   = aws_iam_role.lambda.id
+	policy = data.aws_iam_policy_document.lambda_runtime.json
+}
+
+data "aws_iam_policy_document" "github_assume_role" {
+	statement {
+		actions = ["sts:AssumeRoleWithWebIdentity"]
+
+		principals {
+			type        = "Federated"
+			identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+		}
+
+		condition {
+			test     = "StringEquals"
+			variable = "token.actions.githubusercontent.com:aud"
+			values   = ["sts.amazonaws.com"]
+		}
+
+		condition {
+			test     = "StringEquals"
+			variable = "token.actions.githubusercontent.com:sub"
+			values   = ["repo:${var.github_repository}:environment:${var.github_deployment_environment}"]
+		}
+	}
+}
+
+resource "aws_iam_role" "github_deploy" {
+	name               = "${local.name_prefix}-github-deploy"
+	assume_role_policy = data.aws_iam_policy_document.github_assume_role.json
+}
+
+data "aws_iam_policy_document" "github_deploy" {
+	statement {
+		sid       = "DiscoverAndCreateResources"
+		actions   = [
+			"acm:RequestCertificate",
+			"cloudfront:CreateCachePolicy",
+			"cloudfront:CreateDistribution",
+			"cloudfront:CreateFunction",
+			"cloudfront:CreateOriginAccessControl",
+			"cloudfront:CreateOriginRequestPolicy",
+			"cloudfront:List*",
+			"iam:List*",
+			"logs:DescribeLogGroups",
+			"route53:ListHostedZonesByName",
+			"s3:CreateBucket",
+			"sts:GetCallerIdentity",
+		]
+		resources = ["*"]
+	}
+
+	statement {
+		sid       = "ManageHttpApi"
+		actions   = [
+			"apigateway:DELETE",
+			"apigateway:GET",
+			"apigateway:PATCH",
+			"apigateway:POST",
+			"apigateway:PUT",
+		]
+		resources = ["arn:aws:apigateway:${var.aws_region}::/apis*"]
+	}
+
+	statement {
+		sid       = "ManageChurchesTable"
+		actions   = [
+			"dynamodb:CreateTable",
+			"dynamodb:DeleteTable",
+			"dynamodb:DescribeTable",
+			"dynamodb:ListTagsOfResource",
+			"dynamodb:TagResource",
+			"dynamodb:UntagResource",
+			"dynamodb:UpdateTable",
+		]
+		resources = [aws_dynamodb_table.churches.arn]
+	}
+
+	statement {
+		sid       = "ManageCloudFrontResources"
+		actions   = [
+			"cloudfront:DeleteCachePolicy",
+			"cloudfront:DeleteDistribution",
+			"cloudfront:DeleteFunction",
+			"cloudfront:DeleteOriginAccessControl",
+			"cloudfront:DeleteOriginRequestPolicy",
+			"cloudfront:Get*",
+			"cloudfront:PublishFunction",
+			"cloudfront:TagResource",
+			"cloudfront:UntagResource",
+			"cloudfront:UpdateCachePolicy",
+			"cloudfront:UpdateDistribution",
+			"cloudfront:UpdateFunction",
+			"cloudfront:UpdateOriginAccessControl",
+			"cloudfront:UpdateOriginRequestPolicy",
+		]
+		resources = [
+			"arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/*",
+			"arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*",
+			"arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:function/${local.name_prefix}-*",
+			"arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/*",
+			"arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-request-policy/*",
+		]
+	}
+
+	statement {
+		sid       = "ManageLambda"
+		actions   = [
+			"lambda:AddPermission",
+			"lambda:CreateFunction",
+			"lambda:DeleteFunction",
+			"lambda:Get*",
+			"lambda:PutFunctionConcurrency",
+			"lambda:RemovePermission",
+			"lambda:TagResource",
+			"lambda:UntagResource",
+			"lambda:UpdateFunctionCode",
+			"lambda:UpdateFunctionConfiguration",
+		]
+		resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-nitro"]
+	}
+
+	statement {
+		sid       = "ManageLambdaExecutionRole"
+		actions   = [
+			"iam:CreateRole",
+			"iam:DeleteRole",
+			"iam:DeleteRolePolicy",
+			"iam:GetRole",
+			"iam:GetRolePolicy",
+			"iam:PutRolePolicy",
+			"iam:TagRole",
+			"iam:UntagRole",
+			"iam:UpdateAssumeRolePolicy",
+		]
+		resources = [aws_iam_role.lambda.arn]
+	}
+
+	statement {
+		sid       = "ReadDeploymentRole"
+		actions   = ["iam:GetRole", "iam:GetRolePolicy"]
+		resources = [aws_iam_role.github_deploy.arn]
+	}
+
+	statement {
+		sid       = "ReadGitHubIdentityProvider"
+		actions   = ["iam:GetOpenIDConnectProvider"]
+		resources = [data.aws_iam_openid_connect_provider.github.arn]
+	}
+
+	statement {
+		sid       = "ManageLogs"
+		actions   = [
+			"logs:CreateLogGroup",
+			"logs:DeleteLogGroup",
+			"logs:ListTagsForResource",
+			"logs:PutRetentionPolicy",
+			"logs:TagResource",
+			"logs:UntagResource",
+		]
+		resources = [
+			aws_cloudwatch_log_group.api.arn,
+			"${aws_cloudwatch_log_group.api.arn}:*",
+			aws_cloudwatch_log_group.lambda.arn,
+			"${aws_cloudwatch_log_group.lambda.arn}:*",
+		]
+	}
+
+	statement {
+		sid       = "ManageDnsRecords"
+		actions   = [
+			"route53:ChangeResourceRecordSets",
+			"route53:GetHostedZone",
+			"route53:ListResourceRecordSets",
+			"route53:ListTagsForResource",
+		]
+		resources = ["arn:aws:route53:::hostedzone/${data.aws_route53_zone.site.zone_id}"]
+	}
+
+	statement {
+		sid       = "ReadDnsChanges"
+		actions   = ["route53:GetChange"]
+		resources = ["arn:aws:route53:::change/*"]
+	}
+
+	statement {
+		sid       = "ManageSiteBucket"
+		actions   = [
+			"s3:DeleteBucket",
+			"s3:DeleteBucketPolicy",
+			"s3:DeleteBucketEncryption",
+			"s3:DeleteBucketOwnershipControls",
+			"s3:DeleteObject",
+			"s3:DeleteBucketPublicAccessBlock",
+			"s3:GetBucket*",
+			"s3:GetEncryptionConfiguration",
+			"s3:GetLifecycleConfiguration",
+			"s3:GetObject",
+			"s3:ListBucket",
+			"s3:PutBucket*",
+			"s3:PutEncryptionConfiguration",
+			"s3:PutObject",
+			"s3:PutObjectTagging",
+			"s3:TagResource",
+			"s3:UntagResource",
+		]
+		resources = [
+			aws_s3_bucket.site.arn,
+			"${aws_s3_bucket.site.arn}/*",
+		]
+	}
+
+	statement {
+		sid       = "AccessTerraformState"
+		actions   = ["s3:GetBucketLocation", "s3:ListBucket"]
+		resources = ["arn:aws:s3:::${var.terraform_state_bucket}"]
+	}
+
+	statement {
+		sid       = "LockAndUpdateTerraformState"
+		actions   = [
+			"s3:DeleteObject",
+			"s3:GetObject",
+			"s3:PutObject",
+		]
+		resources = [
+			"arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate",
+			"arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate.tflock",
+		]
+	}
+
+	statement {
+		sid       = "ManageCertificate"
+		actions   = [
+			"acm:AddTagsToCertificate",
+			"acm:DeleteCertificate",
+			"acm:DescribeCertificate",
+			"acm:ListTagsForCertificate",
+			"acm:RemoveTagsFromCertificate",
+		]
+		resources = ["arn:aws:acm:us-east-1:${data.aws_caller_identity.current.account_id}:certificate/*"]
+	}
+
+	statement {
+		sid       = "ManageBudget"
+		actions   = [
+			"budgets:DeleteBudget",
+			"budgets:DescribeBudget",
+			"budgets:ModifyBudget",
+			"budgets:ViewBudget",
+		]
+		resources = ["arn:aws:budgets::${data.aws_caller_identity.current.account_id}:budget/${local.name_prefix}-monthly"]
+	}
+
+	statement {
+		sid       = "ManageLambdaAlarm"
+		actions   = [
+			"cloudwatch:DeleteAlarms",
+			"cloudwatch:DescribeAlarms",
+			"cloudwatch:PutMetricAlarm",
+			"cloudwatch:TagResource",
+			"cloudwatch:UntagResource",
+		]
+		resources = ["arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-lambda-errors"]
+	}
+
+	statement {
+		sid       = "ListLambdaFunctions"
+		actions   = ["lambda:List*"]
+		resources = ["*"]
+	}
+
+	statement {
+		sid       = "InvalidateSiteDistribution"
+		actions   = ["cloudfront:CreateInvalidation"]
+		resources = [aws_cloudfront_distribution.site.arn]
+	}
+
+	statement {
+		sid       = "PassLambdaExecutionRole"
+		actions   = ["iam:PassRole"]
+		resources = [aws_iam_role.lambda.arn]
+	}
+}
+
+resource "aws_iam_role_policy" "github_deploy" {
+	name   = "${local.name_prefix}-github-deploy"
+	role   = aws_iam_role.github_deploy.id
+	policy = data.aws_iam_policy_document.github_deploy.json
+}
