@@ -32,7 +32,7 @@
 
 				<div class="game-layout">
 					<section class="game-clue panel">
-						<ChurchPhoto :src="currentPrompt.photoUrl" />
+						<ChurchPhoto :media-key="currentPrompt.mediaKey" />
 						<div class="game-clue__body">
 							<p class="eyebrow">Aanwijzing</p>
 							<p class="game-clue__text">{{ currentPrompt.clue }}</p>

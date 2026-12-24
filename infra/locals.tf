@@ -10,8 +10,9 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  name_prefix = "${var.project_name}-${var.environment}"
-  site_bucket = "${var.project_name}-${var.environment}-${data.aws_caller_identity.current.account_id}-site"
+  name_prefix  = "${var.project_name}-${var.environment}"
+  site_bucket  = "${var.project_name}-${var.environment}-${data.aws_caller_identity.current.account_id}-site"
+  media_bucket = "${var.project_name}-${var.environment}-${data.aws_caller_identity.current.account_id}-media"
 
   common_tags = {
     Application = var.project_name

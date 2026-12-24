@@ -243,6 +243,25 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
+    sid = "ManageMediaBucketConfiguration"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketEncryption",
+      "s3:DeleteBucketOwnershipControls",
+      "s3:DeleteBucketPolicy",
+      "s3:DeleteBucketPublicAccessBlock",
+      "s3:GetBucket*",
+      "s3:GetEncryptionConfiguration",
+      "s3:ListBucket",
+      "s3:PutBucket*",
+      "s3:PutEncryptionConfiguration",
+      "s3:TagResource",
+      "s3:UntagResource",
+    ]
+    resources = [aws_s3_bucket.media.arn]
+  }
+
+  statement {
     sid       = "AccessTerraformState"
     actions   = ["s3:GetBucketLocation", "s3:ListBucket"]
     resources = ["arn:aws:s3:::${var.terraform_state_bucket}"]

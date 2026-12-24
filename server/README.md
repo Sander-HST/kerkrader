@@ -19,6 +19,8 @@ The playable frontend currently uses the mock provider instead of these gameplay
 
 The database endpoint, region, local-mode flag, and table name come from Nuxt runtime configuration. See [Architecture](../docs/ARCHITECTURE.md) for the variables and production boundary.
 
+Church records store media as relative `media/churches/{opaque-id}/original.webp` and `thumbnail.webp` object keys, not absolute image URLs. The current backend has no S3 operation or S3 SDK client; the browser resolves image keys through the public media base URL. Do not add S3 endpoint or credential configuration or Lambda permissions until a real server-side media operation is introduced.
+
 ## Next boundary
 
 A production backend still needs request validation, challenge and session handling, and server-authoritative scoring. It must not expose unrevealed answers or trust client-supplied scores or game state.

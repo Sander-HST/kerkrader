@@ -4,11 +4,11 @@ Terraform in this directory defines the intended AWS deployment for Kerkrader.nl
 
 ## Architecture
 
-CloudFront serves the static Nuxt output from a private S3 bucket and forwards `/api/*` requests to an API Gateway HTTP API. API Gateway invokes a single Nitro Lambda, which can access an on-demand DynamoDB churches table. Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
+CloudFront serves the static Nuxt output and private church media from separate S3 buckets using OAC, and forwards `/api/*` requests to an API Gateway HTTP API. The media bucket is reached through `/media/*` and is not writable by the frontend deployment workflow. API Gateway invokes a single Nitro Lambda, which can access an on-demand DynamoDB churches table. Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
 
 | Files | Responsibility |
 | --- | --- |
-| [cloudfront.tf](cloudfront.tf), [s3.tf](s3.tf) | Static site origin, CDN routing, and private bucket access |
+| [cloudfront.tf](cloudfront.tf), [s3.tf](s3.tf) | Static and media origins, CDN routing, and private bucket access |
 | [api-gateway.tf](api-gateway.tf), [lambda.tf](lambda.tf) | HTTP API, Nitro function, and invocation |
 | [dynamodb.tf](dynamodb.tf) | On-demand churches table |
 | [route53.tf](route53.tf), [acm.tf](acm.tf) | DNS and certificate validation |
@@ -22,5 +22,7 @@ CloudFront serves the static Nuxt output from a private S3 bucket and forwards `
 The [development guide](../docs/DEVELOPMENT.md) documents safe formatting and backend-free validation. The [deployment workflow](../.github/workflows/deploy.yml) builds Lambda and static artifacts, creates a Terraform plan, then applies the saved plan and publishes the frontend in a separate job using AWS OIDC.
 
 Production deployment requires a separately bootstrapped S3 state bucket and configured GitHub/AWS resources. Budget alerts are notifications, not a spending cap. Never apply, destroy, or deploy live infrastructure without explicit authorization.
+
+Church media uploads are separate from frontend publishing. The Terraform-managed GitHub deployment role manages media-bucket configuration but is not granted S3 object write/delete actions; the Lambda role has no S3 permissions. Production upload instructions and the separately authorized uploader boundary are in the [development guide](../docs/DEVELOPMENT.md).
 
 See the [root README](../README.md), [Architecture](../docs/ARCHITECTURE.md), and [infrastructure agent guidance](AGENTS.md) for more context.

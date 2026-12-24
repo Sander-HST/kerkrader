@@ -43,6 +43,7 @@ npm run build
 - Keep presentation in Vue components and gameplay transitions behind the typed `GameProvider`; share existing contracts in `app/game/models.ts` and coordinate changes with backend owners.
 - Treat the mock provider as local/demo behavior only: its answer data and score calculation are exposed to the browser. Production answer validation and scoring must be server-authoritative.
 - Keep server-only data and AWS access in `server/`; use runtime configuration rather than hard-coded environment-specific values.
+- Store church media references as relative object keys under `media/churches/{opaque-id}/`; resolve them from the configured public media base URL. Never put church names, coordinates, or challenge answers in object keys or media metadata.
 - Keep player-facing copy in Dutch and technical documentation in English. Follow existing formatting, types, localized copy, responsive layout, and accessible interaction patterns.
 - Do not add dependencies, restructure directories, or change shared config without a concrete need. Keep documentation consistent with checked-in code; label target architecture and unverified claims.
 
@@ -51,6 +52,7 @@ npm run build
 - Validate all untrusted request data on the server. Never trust client-supplied church IDs, answers, scores, or session state as authoritative.
 - Never commit credentials, secrets, real player data, or sensitive configuration. `.env.example` and `infra/terraform.tfvars.example` are templates; do not put real values in tracked files.
 - Use least-privilege AWS permissions. Do not provision, modify, or destroy live resources, deploy, or publish without explicit authorization.
+- Keep church photographs in the dedicated private media bucket, separate from frontend deployment assets. CloudFront OAC is the production read path; frontend deployment must not write or delete media objects. Grant Lambda S3 access only for a concrete backend operation.
 - Do not expose answer coordinates or unrevealed church identities through public API responses.
 
 ## Parallel work
