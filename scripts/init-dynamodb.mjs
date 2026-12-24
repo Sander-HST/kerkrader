@@ -32,14 +32,28 @@ const client = new DynamoDBClient({
 });
 
 try {
-	try {
-		await client.send(new DescribeTableCommand({ TableName: tableName }));
-		console.info(`DynamoDB Local table "${tableName}" already exists.`);
-	} catch (error) {
-		if (!(error instanceof ResourceNotFoundException)) {
-			throw error;
-		}
+	let tableExists = false;
 
+	for (let attempt = 1; attempt <= 30; attempt += 1) {
+		try {
+			await client.send(new DescribeTableCommand({ TableName: tableName }));
+			tableExists = true;
+			console.info(`DynamoDB Local table "${tableName}" already exists.`);
+			break;
+		} catch (error) {
+			if (error instanceof ResourceNotFoundException) {
+				break;
+			}
+
+			if (attempt === 30) {
+				throw error;
+			}
+
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+	}
+
+	if (!tableExists) {
 		try {
 			await client.send(
 				new CreateTableCommand({
