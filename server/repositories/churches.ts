@@ -2,8 +2,14 @@ import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import type { H3Event } from "h3";
 import { dynamoDbDocumentClient } from "../utils/dynamodb";
 
+export type ChurchMedia = {
+	originalKey: `media/churches/${string}/original.webp`;
+	thumbnailKey: `media/churches/${string}/thumbnail.webp`;
+};
+
 export type Church = {
 	id: string;
+	media?: ChurchMedia;
 	[key: string]: unknown;
 };
 

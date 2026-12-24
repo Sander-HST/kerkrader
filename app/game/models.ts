@@ -9,9 +9,12 @@ export interface DailyChallenge {
 	churchIds: string[];
 }
 
+export type ChurchMediaObjectKey =
+	`media/churches/${string}/${"original.webp" | "thumbnail.webp"}`;
+
 export interface ChurchPrompt {
 	id: string;
-	photoUrl: string;
+	mediaKey: ChurchMediaObjectKey;
 	clue: string;
 }
 

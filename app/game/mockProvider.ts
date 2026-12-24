@@ -24,7 +24,7 @@ const mockChurches: MockChurch[] = [
 		id: "rolduc",
 		prompt: {
 			id: "rolduc",
-			photoUrl: "/images/church-placeholder.svg",
+			mediaKey: "media/churches/4ecb7e5d-24b1-4efb-a096-22f8d32747c1/thumbnail.webp",
 			clue: "Je zoekt een kerk in een heuvelachtige grensstreek. De kerk maakt deel uit van een uitgestrekt abdijcomplex.",
 		},
 		name: "Abdijkerk Rolduc",
@@ -37,7 +37,7 @@ const mockChurches: MockChurch[] = [
 		id: "sint-jan",
 		prompt: {
 			id: "sint-jan",
-			photoUrl: "/images/church-placeholder.svg",
+			mediaKey: "media/churches/9a0124ce-ef55-4c65-970b-3cc911e713e8/thumbnail.webp",
 			clue: "Deze Brabantse stad heeft een historische binnenstad met een opvallend groot gotisch kerkgebouw.",
 		},
 		name: "Sint-Janskathedraal",
@@ -50,7 +50,7 @@ const mockChurches: MockChurch[] = [
 		id: "domkerk",
 		prompt: {
 			id: "domkerk",
-			photoUrl: "/images/church-placeholder.svg",
+			mediaKey: "media/churches/0e7f2a31-7c84-4386-b67c-96eed0392a45/thumbnail.webp",
 			clue: "In deze stad herinneren een kerk en een vrijstaande middeleeuwse toren aan een voormalige kathedraal.",
 		},
 		name: "Domkerk",
@@ -63,7 +63,7 @@ const mockChurches: MockChurch[] = [
 		id: "martinikerk",
 		prompt: {
 			id: "martinikerk",
-			photoUrl: "/images/church-placeholder.svg",
+			mediaKey: "media/churches/b65286d8-6dad-498d-b7fa-85e9c7525e21/thumbnail.webp",
 			clue: "De skyline van deze noordelijke provinciehoofdstad wordt al eeuwen door een hoge kerktoren bepaald.",
 		},
 		name: "Martinikerk",
@@ -76,7 +76,7 @@ const mockChurches: MockChurch[] = [
 		id: "grote-kerk-breda",
 		prompt: {
 			id: "grote-kerk-breda",
-			photoUrl: "/images/church-placeholder.svg",
+			mediaKey: "media/churches/6a3d8b27-07a1-4bc4-89cb-394da5d287e2/thumbnail.webp",
 			clue: "Deze kerk staat op de Grote Markt van een Brabantse stad die bekendstaat om haar historische band met het Huis Nassau.",
 		},
 		name: "Grote Kerk",

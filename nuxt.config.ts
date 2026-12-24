@@ -24,6 +24,10 @@ export default defineNuxtConfig({
 			process.env.NUXT_DYNAMODB_CHURCHES_TABLE ||
 			process.env.DYNAMODB_CHURCHES_TABLE ||
 			"churches",
+		mediaBucket: process.env.NUXT_MEDIA_BUCKET || "",
+		public: {
+			mediaBaseUrl: process.env.NUXT_PUBLIC_MEDIA_BASE_URL || "/",
+		},
 	},
 	nitro: {
 		preset: process.env.NITRO_PRESET,

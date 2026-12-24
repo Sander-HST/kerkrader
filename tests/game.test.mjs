@@ -4,6 +4,10 @@ import test from "node:test";
 import { getAmsterdamDate, millisecondsUntilNextAmsterdamDay } from "../app/game/dailyDate.ts";
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../app/game/geometry.ts";
 import { mockGameProvider } from "../app/game/mockProvider.ts";
+import {
+	CHURCH_PLACEHOLDER_IMAGE,
+	resolveMediaUrl,
+} from "../app/game/media.ts";
 import { restoreGameSession } from "../app/game/session.ts";
 
 class MemoryStorage {
@@ -68,6 +72,25 @@ test("same-day challenge is shared and its round order changes deterministically
 	assert.equal(first.churchIds.length, 5);
 	assert.equal(new Set(first.churchIds).size, 5);
 	assert.notDeepEqual(first.churchIds, nextDay.churchIds);
+});
+
+test("media URLs use relative opaque keys for local and same-origin delivery", () => {
+	const key =
+		"media/churches/4ecb7e5d-24b1-4efb-a096-22f8d32747c1/thumbnail.webp";
+
+	assert.equal(
+		resolveMediaUrl("http://localhost:9000/church-media", key),
+		`http://localhost:9000/church-media/${key}`,
+	);
+	assert.equal(resolveMediaUrl("/", key), `/${key}`);
+	assert.equal(
+		resolveMediaUrl("https://media.example.test", "https://example.test/photo.webp"),
+		CHURCH_PLACEHOLDER_IMAGE,
+	);
+	assert.equal(
+		resolveMediaUrl("https://media.example.test", "media/churches/rolduc/original.webp"),
+		CHURCH_PLACEHOLDER_IMAGE,
+	);
 });
 
 test("game preserves a draft marker, rejects duplicate guesses, and completes five rounds", () => {

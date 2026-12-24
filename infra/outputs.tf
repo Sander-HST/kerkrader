@@ -3,6 +3,16 @@ output "site_bucket_name" {
   value       = aws_s3_bucket.site.bucket
 }
 
+output "media_bucket_name" {
+  description = "Private S3 bucket containing church media objects."
+  value       = aws_s3_bucket.media.bucket
+}
+
+output "public_media_base_url" {
+  description = "Public CloudFront base URL; append a media object key to resolve an image."
+  value       = "https://${var.domain_name}"
+}
+
 output "cloudfront_distribution_id" {
   description = "Distribution identifier used for frontend cache invalidations."
   value       = aws_cloudfront_distribution.site.id
