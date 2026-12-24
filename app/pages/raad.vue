@@ -88,6 +88,7 @@
 								v-else
 								class="button button--primary"
 								type="button"
+								:disabled="submitting"
 								@click="advance"
 							>
 								{{ isLastRound ? "Bekijk je resultaat" : "Volgende kerk" }}
@@ -97,7 +98,12 @@
 					</section>
 				</div>
 			</template>
-			<div v-else class="loading-panel panel" role="status">Je uitdaging wordt klaargezet…</div>
+			<div v-else class="loading-panel panel" role="status">
+				<p v-if="notice">{{ notice }}</p>
+				<p v-else-if="initialized && !session">Er staat een uitdaging voor je klaar.</p>
+				<p v-else>Je uitdaging wordt klaargezet…</p>
+				<button v-if="notice || (initialized && !session)" class="button button--primary" type="button" :disabled="submitting" @click="startGame">Start de uitdaging</button>
+			</div>
 		</main>
 	</div>
 </template>
@@ -107,6 +113,7 @@ import type { Coordinates } from "../game/models";
 
 const {
 	challenge,
+	initialized,
 	session,
 	notice,
 	submitting,
@@ -162,13 +169,13 @@ async function advance(): Promise<void> {
 	await continueGame();
 	if (session.value?.state === "completed") {
 		void navigateTo("/resultaat");
-	} else {
+	} else if (session.value?.state === "guessing") {
 		selectedGuess.value = null;
 	}
 }
 
-onMounted(() => {
-	if (!session.value) void startGame();
-	else if (session.value.state === "completed") void navigateTo("/resultaat");
+onMounted(async () => {
+	await startGame();
+	if (session.value?.state === "completed") void navigateTo("/resultaat");
 });
 </script>

@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 
+The original mock described below has since been replaced by an API-backed provider for local gameplay; the provider boundary remains in use.
+
 ## Context
 
 `app/game/models.ts` defines a `GameProvider` interface whose operations can return values or promises. `app/composables/useDailyGame.ts` consumes it, and `app/game/mockProvider.ts` implements the current provider.

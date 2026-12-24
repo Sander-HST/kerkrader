@@ -1,42 +1,193 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
-import {
-	DynamoDBClient,
-	DescribeTableCommand,
-} from "@aws-sdk/client-dynamodb";
+import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { DeleteTableCommand } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { churches } from "../scripts/church-seed-data.mjs";
+import { client } from "../scripts/local-dynamodb.mjs";
 
-const endpoint =
-	process.env.NUXT_DYNAMODB_ENDPOINT || process.env.DYNAMODB_ENDPOINT;
-const useLocal =
-	process.env.NUXT_DYNAMODB_USE_LOCAL === "true" ||
-	process.env.DYNAMODB_USE_LOCAL === "true";
-const tableName =
-	process.env.NUXT_DYNAMODB_CHURCHES_TABLE ||
-	process.env.DYNAMODB_CHURCHES_TABLE ||
-	"churches";
+const suffix = `${Date.now()}-${process.pid}`;
+const churchesTable = `test-churches-${suffix}`;
+const sessionsTable = `test-sessions-${suffix}`;
+const env = { ...process.env, NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable, NUXT_DYNAMODB_SESSIONS_TABLE: sessionsTable, NUXT_PUBLIC_DEV_GAME_RESET_ENABLED: "true" };
+const db = DynamoDBDocumentClient.from(client);
+let server;
+let base;
+let output = "";
 
-if (!useLocal || !endpoint) {
-	throw new Error(
-		"Set NUXT_DYNAMODB_USE_LOCAL=true and NUXT_DYNAMODB_ENDPOINT to run the DynamoDB Local integration test.",
-	);
+function runScript(name) {
+	execFileSync(process.execPath, ["--env-file-if-exists=.env", `scripts/${name}.mjs`], { env, stdio: "pipe" });
 }
 
-const client = new DynamoDBClient({
-	region: process.env.NUXT_AWS_REGION || process.env.AWS_REGION || "eu-west-1",
-	endpoint,
-	credentials: {
-		accessKeyId: "local",
-		secretAccessKey: "local",
-	},
+async function request(path, { cookie, method = "GET", body } = {}) {
+	const response = await fetch(`${base}${path}`, {
+		method,
+		headers: { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+	});
+	return { response, data: await response.json() };
+}
+
+before(async () => {
+	runScript("init-dynamodb");
+	runScript("seed-dynamodb");
+	runScript("seed-dynamodb");
+	const port = await new Promise((resolvePort, reject) => {
+		const socket = createServer();
+		socket.once("error", reject);
+		socket.listen(0, "127.0.0.1", () => {
+			const address = socket.address();
+			socket.close(() => resolvePort(address.port));
+		});
+	});
+	base = `http://127.0.0.1:${port}`;
+	server = spawn(process.execPath, [resolve("node_modules", "nuxt", "bin", "nuxt.mjs"), "dev", "--host", "127.0.0.1", "--port", String(port)], {
+		env, stdio: ["ignore", "pipe", "pipe"],
+	});
+	server.stdout.on("data", (chunk) => { output += chunk; });
+	server.stderr.on("data", (chunk) => { output += chunk; });
+	const deadline = Date.now() + 120_000;
+	while (Date.now() < deadline) {
+		if (server.exitCode !== null) throw new Error(`Nuxt exited: ${output}`);
+		try {
+			const response = await fetch(`${base}/api/daily`);
+			if (response.ok) return;
+		} catch {
+			// The development server is still starting.
+		}
+		await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+	}
+	throw new Error(`Nuxt did not become ready: ${output}`);
 });
 
-after(() => client.destroy());
+after(async () => {
+	if (server && server.exitCode === null) {
+		server.kill();
+		await new Promise((resolveExit) => server.once("exit", resolveExit));
+	}
+	for (const tableName of [churchesTable, sessionsTable]) {
+		try {
+			await client.send(new DeleteTableCommand({ TableName: tableName }));
+		} catch (error) {
+			if (error.name !== "ResourceNotFoundException") throw error;
+		}
+	}
+	client.destroy();
+});
 
-test("connects to DynamoDB Local and finds the churches table", async () => {
-	const result = await client.send(
-		new DescribeTableCommand({ TableName: tableName }),
-	);
-	assert.equal(result.Table?.TableName, tableName);
-	assert.equal(result.Table?.KeySchema?.[0]?.AttributeName, "id");
-	assert.equal(result.Table?.KeySchema?.[0]?.KeyType, "HASH");
+test("seed is idempotent and daily prompts contain no unrevealed answers", async () => {
+	const records = await db.send(new ScanCommand({ TableName: churchesTable }));
+	assert.equal(records.Count, 5);
+	assert.deepEqual(new Set(records.Items.map((item) => item.id)), new Set(churches.map((item) => item.id)));
+	const first = await request("/api/daily");
+	const second = await request("/api/daily");
+	assert.equal(first.response.status, 200);
+	assert.deepEqual(first.data, second.data);
+	assert.equal(first.data.prompts.length, 5);
+	assert.equal(new Set(first.data.churchIds).size, 5);
+	for (const prompt of first.data.prompts) {
+		assert.deepEqual(Object.keys(prompt).sort(), ["clue", "id", "mediaKey"]);
+		assert.match(prompt.mediaKey, /^media\/churches\/[0-9a-f-]{36}\/thumbnail\.webp$/);
+		assert.ok(churches.some((church) => church.clue === prompt.clue));
+	}
+	const payload = JSON.stringify(first.data);
+	for (const church of churches) {
+		assert.ok(!payload.includes(church.name));
+		assert.ok(!payload.includes(church.id));
+		assert.ok(!payload.includes(String(church.coordinates.lat)));
+		assert.ok(!payload.includes(church.historicalDescription));
+	}
+});
+
+test("sessions enforce transitions, score on the server, and restore through completion", async () => {
+	assert.equal((await request("/api/game")).response.status, 401);
+	assert.equal((await request("/api/game", { cookie: "kerkrader_session=invalid" })).response.status, 401);
+	const started = await request("/api/game/start", { method: "POST" });
+	assert.equal(started.response.status, 200);
+	const setCookie = started.response.headers.get("set-cookie");
+	assert.match(setCookie, /HttpOnly/i);
+	assert.match(setCookie, /SameSite=Strict/i);
+	const cookie = setCookie.split(";")[0];
+	assert.deepEqual((await request("/api/game/start", { method: "POST", cookie })).data, started.data);
+	let view = await request("/api/game", { cookie });
+	assert.deepEqual(view.data.session, started.data);
+	const initialPayload = JSON.stringify(view.data);
+	for (const church of churches) {
+		assert.ok(!initialPayload.includes(church.name));
+		assert.ok(!initialPayload.includes(String(church.coordinates.lat)));
+		assert.ok(!initialPayload.includes(church.historicalDescription));
+	}
+	assert.equal((await request("/api/game/result", { cookie })).response.status, 409);
+	assert.equal((await request("/api/game/next", { cookie, method: "POST", body: { roundIndex: 0 } })).response.status, 409);
+	for (const coordinates of [{ lat: 91, lng: 0 }, { lat: 0, lng: -181 }, { lat: null, lng: 0 }, { lat: "52", lng: 5 }]) {
+		assert.equal((await request("/api/game/guess", { cookie, method: "POST", body: { roundIndex: 0, coordinates } })).response.status, 400);
+	}
+	const scores = [];
+	for (let index = 0; index < 5; index++) {
+		view = await request("/api/game", { cookie });
+		assert.equal(view.data.session.roundIndex, index);
+		const church = churches.find((item) => item.clue === view.data.prompt.clue);
+		assert.ok(church);
+		const coordinates = index === 0 ? church.coordinates : { lat: church.coordinates.lat + 0.1, lng: church.coordinates.lng };
+		const options = { cookie, method: "POST", body: { roundIndex: index, coordinates } };
+		let submitted;
+		if (index === 0) {
+			const simultaneous = await Promise.all([request("/api/game/guess", options), request("/api/game/guess", options)]);
+			assert.deepEqual(simultaneous.map((item) => item.response.status).sort(), [200, 409]);
+			submitted = simultaneous.find((item) => item.response.status === 200);
+		} else {
+			submitted = await request("/api/game/guess", options);
+		}
+		assert.equal(submitted.response.status, 200);
+		const round = submitted.data.rounds[index];
+		assert.equal(round.result.churchName, church.name);
+		assert.deepEqual(round.result.correctCoordinates, church.coordinates);
+		scores.push(round.result.score);
+		assert.equal((await request("/api/game/guess", options)).response.status, 409);
+		assert.deepEqual((await request("/api/game", { cookie })).data.session, submitted.data);
+		const nextOptions = { cookie, method: "POST", body: { roundIndex: index } };
+		let next;
+		if (index === 0) {
+			const simultaneous = await Promise.all([request("/api/game/next", nextOptions), request("/api/game/next", nextOptions)]);
+			assert.deepEqual(simultaneous.map((item) => item.response.status).sort(), [200, 409]);
+			next = simultaneous.find((item) => item.response.status === 200);
+		} else {
+			next = await request("/api/game/next", nextOptions);
+		}
+		assert.equal(next.response.status, 200);
+		assert.equal((await request("/api/game/next", { cookie, method: "POST", body: { roundIndex: index } })).response.status, 409);
+	}
+	assert.equal(scores[0], 1000);
+	assert.ok(scores.slice(1).every((score) => score < 1000));
+	const final = await request("/api/game/result", { cookie });
+	assert.equal(final.response.status, 200);
+	assert.equal(final.data.maxScore, 5000);
+	assert.equal(final.data.totalScore, scores.reduce((sum, score) => sum + score, 0));
+	const restored = await request("/api/game", { cookie });
+	assert.equal(restored.data.session.state, "completed");
+	assert.equal(restored.data.session.totalScore, final.data.totalScore);
+	assert.equal((await request("/api/game/start", { cookie, method: "POST" })).data.state, "completed");
+	const reset = await request("/api/game/reset", { cookie, method: "POST" });
+	assert.equal(reset.response.status, 200);
+	assert.match(reset.response.headers.get("set-cookie"), /kerkrader_session=;.*Max-Age=0/i);
+	const restarted = await request("/api/game/start", { method: "POST" });
+	assert.equal(restarted.data.state, "guessing");
+	assert.equal(restarted.data.roundIndex, 0);
+	assert.equal(restarted.data.totalScore, 0);
+	assert.notEqual(restarted.response.headers.get("set-cookie").split(";")[0], cookie);
+	assert.equal((await db.send(new ScanCommand({ TableName: churchesTable }))).Count, 5);
+});
+
+test("expired and nonexistent sessions are rejected and can be restarted", async () => {
+	const started = await request("/api/game/start", { method: "POST" });
+	const cookie = started.response.headers.get("set-cookie").split(";")[0];
+	const id = cookie.split("=")[1];
+	await db.send(new UpdateCommand({ TableName: sessionsTable, Key: { id }, UpdateExpression: "SET expiresAt = :past", ExpressionAttributeValues: { ":past": 1 } }));
+	assert.equal((await request("/api/game", { cookie })).response.status, 410);
+	assert.equal((await request("/api/game", { cookie: `kerkrader_session=${"a".repeat(64)}` })).response.status, 410);
+	const restarted = await request("/api/game/start", { cookie, method: "POST" });
+	assert.equal(restarted.response.status, 200);
+	assert.equal(restarted.data.state, "guessing");
 });

@@ -15,7 +15,7 @@ The visual identity should feel warm and subtly church-themed rather than solemn
 - Progress restoration during the current local day and a spoiler-free result-sharing option.
 - Dutch player-facing copy, responsive presentation, and accessible feedback/controls.
 
-The implemented mock currently has five rounds. Its five records are reused in a deterministic daily rotation, and all images are schematic placeholders rather than church photographs. Treat those details as the mock implementation, not as the final curated dataset.
+The local game currently has five rounds. Its five seed records are reused in a deterministic daily rotation, and images fall back to schematic placeholders rather than church photographs. Treat these records as local test data, not the final curated dataset.
 
 ## Non-goals and boundaries
 
@@ -25,9 +25,9 @@ The public municipality link on the landing page is a lighthearted external link
 
 ## Implementation status
 
-**Present:** Dutch landing/game/result pages; a five-round mock game provider; clue, map, reveal, distance/score and results-sharing flows; LocalStorage progress restoration; Esri World Imagery as the current default map tile layer.
+**Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; Esri World Imagery as the current default map tile layer.
 
-**Not production-ready:** mock church answers and score logic run in the browser; the catalog repeats; placeholder SVGs are not church photos; backend gameplay is incomplete. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
+**Not production-ready:** the catalog repeats; placeholder SVGs are not church photos; production session infrastructure and deployment remain outstanding. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
 
 ## Open product decisions
 

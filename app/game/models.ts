@@ -66,6 +66,7 @@ export type ProviderResponse<T> = T | Promise<T>;
 
 export interface GameProvider {
 	getDailyChallenge(date: string): ProviderResponse<DailyChallenge>;
+	restoreGame(): ProviderResponse<GameSession | null>;
 	startOrResumeGame(
 		challenge: DailyChallenge,
 		existing?: GameSession,

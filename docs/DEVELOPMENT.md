@@ -12,10 +12,9 @@ From the repository root:
 
 ```powershell
 npm ci
-Copy-Item .env.example .env
 ```
 
-`.env.example` configures DynamoDB Local at `http://localhost:8000`, selects local mode, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
+The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
 The same file configures the local `church-media` bucket and browser base URL (`http://localhost:9000/church-media`) and includes development-only MinIO root credentials. These credentials are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. No AWS account is needed for local storage.
 
@@ -24,6 +23,7 @@ The same file configures the local `church-media` bucket and browser base URL (`
 ```powershell
 docker compose up -d
 npm run db:init
+npm run db:seed
 npm run dev
 ```
 
@@ -32,13 +32,15 @@ Open `http://localhost:3000`. MinIO serves its S3-compatible API at `http://loca
 To display a developer-provided sample in the game:
 
 1. Open `http://localhost:9001` and sign in with `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` from `.env`.
-2. Open the automatically-created `church-media` bucket. Create the object prefix `media/churches/<opaque-uuid>/` using a random UUID that does not encode a church name, location, or answer. To display the sample in the mock game, use a UUID already referenced by a mock prompt.
+2. Open the automatically-created `church-media` bucket. Create the object prefix `media/churches/<opaque-uuid>/` using a random UUID that does not encode a church name, location, or answer. To display a sample, use the opaque UUID already referenced by a seeded prompt.
 3. Upload separate WebP files as `original.webp` and `thumbnail.webp`. Do not add answer-identifying object metadata.
-4. Reload `http://localhost:3000/raad` to see the uploaded thumbnail for its mock prompt.
+4. Reload `http://localhost:3000/raad` to see the uploaded thumbnail for its prompt.
 
 The shared key convention is `media/churches/{opaque-id}/original.webp` and `media/churches/{opaque-id}/thumbnail.webp`. For CLI uploads, use an installed MinIO `mc` client pointed at `http://localhost:9000`, authenticate with the local root credentials, and copy to `church-media/<object-key>`.
 
-To verify persistence, upload an object, run `docker compose restart minio`, then check the object in the console and reload the app. `docker compose down` retains named volumes; do not add `-v` if you want to keep local media. The mock gameplay does not require either database service, but the database integration test requires DynamoDB Local.
+To verify persistence, upload an object, run `docker compose restart minio`, then check the object in the console and reload the app. `docker compose down` retains named volumes; do not add `-v` if you want to keep local media. Gameplay requires DynamoDB Local.
+
+The initializer and seed script require explicit local mode and a loopback HTTP endpoint. The npm commands supply these from the local example configuration by default; direct script invocation must provide them explicitly. The seed upserts five stable IDs and does not delete other records. The initializer also creates the `game-sessions` table and enables TTL. Sessions expire after two days or at the next Amsterdam day; the HttpOnly cookie contains the bearer credential. In development, the `NUXT_PUBLIC_DEV_GAME_RESET_ENABLED` feature flag enables **Opnieuw beginnen (ontwikkeling)** on the landing and results pages. The local example sets it to `true`; set it to `false` in `.env` and restart the development server to disable the control and endpoint. Reset clears the browser's session cookie and draft. The endpoint also requires development mode and a loopback DynamoDB Local endpoint; it does not delete church records, media, or the abandoned session, which expires via TTL. Old browser-only mock progress is discarded rather than imported as authoritative state.
 
 Compose runs a short root-owned initialization service to make the named data directory writable by DynamoDB Local's unprivileged user. It does not remove existing data. MinIO data is stored in its own named volume.
 
@@ -73,11 +75,20 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs both groups and therefore requires the local table:
+`npm test` runs both groups and therefore requires DynamoDB Local. Integration tests create and remove uniquely named test tables and run a temporary Nuxt server:
 
 ```powershell
 npm test
 ```
+
+For the complete browser journey, install Playwright's Chromium once and run:
+
+```powershell
+npx playwright install chromium
+npm run test:e2e
+```
+
+The end-to-end test requires DynamoDB Local and starts its own Nuxt server on `127.0.0.1:4179`. It seeds uniquely named temporary tables and deletes only those tables afterward; the normal church catalog and media are untouched. It blocks external map-tile requests, exercises map and coordinate guesses, checks refresh restoration and five reveals, validates the final score, and replays using the development reset. CI installs Chromium and its Linux dependencies and runs this test in the validation job. Playwright traces are retained on failure and uploaded as a short-lived CI artifact.
 
 Lint, TypeScript, and application build:
 
@@ -112,6 +123,8 @@ The CI workflow runs these application checks, DynamoDB Local integration, deplo
 - **Local church image is still the placeholder:** confirm MinIO is running, the browser base URL in `.env` points to the local bucket, the prompt uses the exact opaque object key, and the bucket contains the WebP object. Check `docker compose logs minio-ready minio-bucket-init minio-public-read-init` for initialization errors.
 - **Database initialization hangs:** check `docker compose logs dynamodb-local` for SQLite errors. If the data directory is not writable, restart with `docker compose up -d` so the volume initialization service can fix its ownership; do not remove the volume to troubleshoot.
 - **Missing table:** verify `.env` has `NUXT_DYNAMODB_USE_LOCAL=true` and `NUXT_DYNAMODB_ENDPOINT=http://localhost:8000`, then run `npm run db:init`.
+- **No churches available:** run `npm run db:seed` after initializing the local tables.
+- **Port already allocated:** stop or reconfigure the conflicting service before starting Compose; do not remove its data.
 - **Integration test cannot run without local mode:** `test:db` intentionally fails unless the local-mode flag and endpoint are configured. Do not point it at production.
 - **Map is blank or imagery terms differ:** check the build-time tile URL and matching attribution. The default Esri imagery endpoint may be subject to provider terms, attribution, rate limits, and availability.
 - **Terraform version mismatch:** use Terraform 1.17.x, as required by the infrastructure version constraint.

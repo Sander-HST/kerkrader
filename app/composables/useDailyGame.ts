@@ -1,207 +1,214 @@
 import { getAmsterdamDate } from "../game/dailyDate";
-import { mockGameProvider } from "../game/mockProvider";
-import { restoreGameSession } from "../game/session";
-import type {
-	Coordinates,
-	ChurchPrompt,
-	DailyChallenge,
-	GameProvider,
-	GameResult,
-	GameSession,
-	RoundResult,
-} from "../game/models";
+import { apiGameProvider } from "../game/apiProvider";
+import type { Coordinates, ChurchPrompt, DailyChallenge, GameProvider, GameResult, GameSession, RoundResult } from "../game/models";
 
-const STORAGE_KEY = "kerkrader.daily-game.v1";
+const DRAFT_KEY = "kerkrader.daily-draft.v2";
+const LEGACY_SESSION_KEY = "kerkrader.daily-game.v1";
 
-export function useDailyGame(provider: GameProvider = mockGameProvider) {
+export function clearLocalGameDraft(): void {
+	window.localStorage.removeItem(DRAFT_KEY);
+	window.localStorage.removeItem(LEGACY_SESSION_KEY);
+}
+
+export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	const session = useState<GameSession | null>("daily-game-session", () => null);
 	const initialized = useState<boolean>("daily-game-initialized", () => false);
 	const gameDate = useState<string | null>("daily-game-date", () => null);
 	const notice = useState<string | null>("daily-game-notice", () => null);
 	const submitting = useState<boolean>("daily-game-submitting", () => false);
-	const challenge = useState<DailyChallenge | null>(
-		"daily-game-challenge",
-		() => null,
-	);
-	const currentPrompt = ref<ChurchPrompt | null>(null);
-	const revealResult = ref<RoundResult | null>(null);
-	const gameResult = ref<GameResult | null>(null);
+	const challenge = useState<DailyChallenge | null>("daily-game-challenge", () => null);
+	const currentPrompt = useState<ChurchPrompt | null>("daily-game-prompt", () => null);
+	const revealResult = useState<RoundResult | null>("daily-game-reveal", () => null);
+	const gameResult = useState<GameResult | null>("daily-game-result", () => null);
 	let rolloverTimer: number | undefined;
+	let initializing: Promise<void> | undefined;
+	let sessionExpired = false;
 
-	async function refreshProviderViews(): Promise<void> {
-		const activeSession = session.value;
-		currentPrompt.value = null;
-		revealResult.value = null;
-		gameResult.value = null;
-		if (!activeSession) return;
+	function saveDraft(): void {
 		try {
-			if (activeSession.state !== "completed") {
-				currentPrompt.value = await provider.getCurrentChurch(activeSession);
-			}
-			if (
-				activeSession.state === "revealing" ||
-				activeSession.state === "completed"
-			) {
-				revealResult.value = await provider.getRevealResult(activeSession);
-			}
-			if (activeSession.state === "completed") {
-				gameResult.value = await provider.getGameResult(activeSession);
+			const active = session.value;
+			if (active?.state === "guessing" && active.draftGuess) {
+				window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+					date: active.challengeDate, roundIndex: active.roundIndex, coordinates: active.draftGuess,
+				}));
+			} else {
+				window.localStorage.removeItem(DRAFT_KEY);
 			}
 		} catch (error) {
-			console.error("De spelgegevens konden niet worden opgehaald.", error);
-			notice.value =
-				"De spelgegevens konden niet worden geladen. Probeer de pagina te verversen.";
+			console.error("De marker kon niet lokaal worden opgeslagen.", error);
+			notice.value = "Je marker kan na verversen verloren gaan.";
 		}
 	}
 
-	async function restoreForDate(date: string): Promise<void> {
-		challenge.value = null;
-		let dailyChallenge: DailyChallenge;
+	function restoreDraft(active: GameSession): GameSession {
 		try {
-			dailyChallenge = await provider.getDailyChallenge(date);
+			const raw = window.localStorage.getItem(DRAFT_KEY);
+			if (!raw || active.state !== "guessing") return active;
+			const draft: unknown = JSON.parse(raw);
+			if (!draft || typeof draft !== "object" || !("date" in draft) || !("roundIndex" in draft) ||
+				!("coordinates" in draft) || draft.date !== active.challengeDate || draft.roundIndex !== active.roundIndex ||
+				!draft.coordinates || typeof draft.coordinates !== "object" ||
+				!("lat" in draft.coordinates) || !("lng" in draft.coordinates)) return active;
+			const { lat, lng } = draft.coordinates;
+			if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng) ||
+				lat < -90 || lat > 90 || lng < -180 || lng > 180) return active;
+			return { ...active, draftGuess: { lat, lng } };
 		} catch (error) {
-			console.error("De dagelijkse uitdaging kon niet worden opgehaald.", error);
-			initialized.value = false;
-			notice.value =
-				"De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
+			console.error("De lokale marker kon niet worden gelezen.", error);
+			notice.value = "De opgeslagen marker kon niet worden hersteld.";
+			return active;
+		}
+	}
+
+	async function refreshProviderViews(): Promise<void> {
+		const active = session.value;
+		if (!active) {
+			currentPrompt.value = null;
+			revealResult.value = null;
+			gameResult.value = null;
 			return;
 		}
+		const prompt = active.state !== "completed" ? await provider.getCurrentChurch(active) : null;
+		const reveal = active.state !== "guessing" ? await provider.getRevealResult(active) : null;
+		const result = active.state === "completed" ? await provider.getGameResult(active) : null;
+		currentPrompt.value = prompt;
+		revealResult.value = reveal;
+		gameResult.value = result;
+	}
 
-		challenge.value = dailyChallenge;
+	async function restoreForDate(date: string): Promise<void> {
+		initialized.value = false;
 		try {
-			const restored = restoreGameSession(
-				window.localStorage,
-				STORAGE_KEY,
-				date,
-				dailyChallenge,
-			);
-			session.value = restored.session;
-			if (restored.reason === "stale") {
-				notice.value = "Er staat een nieuwe uitdaging voor vandaag klaar.";
-			} else if (restored.reason === "invalid") {
-				notice.value =
-					"De opgeslagen voortgang was ongeldig en is veilig opnieuw gestart.";
-			}
+			window.localStorage.removeItem(LEGACY_SESSION_KEY);
 		} catch (error) {
-			console.error("De lokale spelvoortgang kon niet worden gelezen.", error);
-			session.value = null;
-			notice.value =
-				"Opslaan is niet beschikbaar. Je kunt spelen, maar verversen wist je voortgang.";
+			console.error("De oude demo-voortgang kon niet worden verwijderd.", error);
+			notice.value = "De oude demo-voortgang kon niet worden verwijderd.";
 		}
-		gameDate.value = date;
-		initialized.value = true;
-		await refreshProviderViews();
+		try {
+			challenge.value = await provider.getDailyChallenge(date);
+			let restored: GameSession | null;
+			try {
+				restored = await provider.restoreGame();
+			} catch (error) {
+				if (!error || typeof error !== "object" || !("statusCode" in error) || error.statusCode !== 410) throw error;
+				restored = null;
+				sessionExpired = true;
+				try {
+					window.localStorage.removeItem(DRAFT_KEY);
+				} catch (storageError) {
+					console.error("De verlopen marker kon niet worden verwijderd.", storageError);
+				}
+				notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+			}
+			session.value = restored ? restoreDraft(restored) : null;
+			gameDate.value = challenge.value.date;
+			await refreshProviderViews();
+			initialized.value = true;
+		} catch (error) {
+			console.error("De uitdaging kon niet worden geladen.", error);
+			notice.value = "De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
+		}
 	}
 
 	async function ensureToday(): Promise<void> {
 		const today = getAmsterdamDate();
-		if (!initialized.value || gameDate.value !== today || !challenge.value) {
-			await restoreForDate(today);
-		}
+		if (initialized.value && gameDate.value === today && challenge.value) return;
+		if (!initializing) initializing = restoreForDate(today).finally(() => { initializing = undefined; });
+		await initializing;
 	}
 
-	function saveSession(): void {
-		if (!session.value) return;
+	async function retry(): Promise<void> {
+		initialized.value = false;
+		notice.value = null;
+		await ensureToday();
+	}
+
+	async function recover(error: unknown, message: string): Promise<void> {
+		console.error(message, error);
+		notice.value = message;
 		try {
-			window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session.value));
-		} catch (error) {
-			console.error("De lokale spelvoortgang kon niet worden opgeslagen.", error);
-			notice.value =
-				"Opslaan is niet beschikbaar. Je kunt spelen, maar verversen wist je voortgang.";
+			const restored = await provider.restoreGame();
+			session.value = restored ? restoreDraft(restored) : null;
+			await refreshProviderViews();
+			if (!restored) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+		} catch (restoreError) {
+			if (restoreError && typeof restoreError === "object" && "statusCode" in restoreError && restoreError.statusCode === 410) {
+				session.value = null;
+				sessionExpired = true;
+				saveDraft();
+				await refreshProviderViews();
+				notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+			} else {
+				console.error("De spelvoortgang kon niet worden hersteld.", restoreError);
+			}
 		}
 	}
 
 	async function startGame(): Promise<void> {
-		await ensureToday();
-		if (!challenge.value) return;
+		if (submitting.value) return;
+		submitting.value = true;
 		try {
-			session.value = await provider.startOrResumeGame(
-				challenge.value,
-				session.value ?? undefined,
-			);
-			notice.value = null;
-			saveSession();
+			await ensureToday();
+			if (!challenge.value || !initialized.value) return;
+			if (session.value) return;
+			session.value = restoreDraft(await provider.startOrResumeGame(challenge.value));
+			notice.value = sessionExpired ? "Je sessie was verlopen. Je begint een nieuwe uitdaging." : null;
+			sessionExpired = false;
 			await refreshProviderViews();
 		} catch (error) {
-			console.error("De uitdaging kon niet worden gestart.", error);
-			notice.value = "De uitdaging starten is niet gelukt. Probeer het opnieuw.";
+			await recover(error, "De uitdaging starten is niet gelukt. Probeer het opnieuw.");
+		} finally {
+			submitting.value = false;
 		}
 	}
 
 	function selectGuess(coordinates: Coordinates): void {
-		if (getAmsterdamDate() !== gameDate.value) {
-			void ensureToday();
-			return;
-		}
+		if (getAmsterdamDate() !== gameDate.value) { void ensureToday(); return; }
 		if (!session.value || session.value.state !== "guessing") return;
-		if (
-			!Number.isFinite(coordinates.lat) ||
-			!Number.isFinite(coordinates.lng) ||
-			coordinates.lat < -90 ||
-			coordinates.lat > 90 ||
-			coordinates.lng < -180 ||
-			coordinates.lng > 180
-		) {
-			return;
-		}
+		if (!Number.isFinite(coordinates.lat) || !Number.isFinite(coordinates.lng) ||
+			coordinates.lat < -90 || coordinates.lat > 90 || coordinates.lng < -180 || coordinates.lng > 180) return;
 		session.value = { ...session.value, draftGuess: { ...coordinates } };
-		saveSession();
+		saveDraft();
 	}
 
 	async function confirmGuess(coordinates: Coordinates): Promise<void> {
-		await ensureToday();
-		if (!session.value || session.value.state !== "guessing" || submitting.value) {
-			return;
-		}
-
+		if (submitting.value) return;
 		submitting.value = true;
 		try {
+			await ensureToday();
+			if (!initialized.value || gameDate.value !== getAmsterdamDate() || !session.value || session.value.state !== "guessing") return;
 			session.value = await provider.submitGuess(session.value, coordinates);
-			saveSession();
+			saveDraft();
+			notice.value = null;
 			await refreshProviderViews();
 		} catch (error) {
-			console.error("De gok kon niet worden bevestigd.", error);
-			notice.value = "Je gok bevestigen is niet gelukt. Probeer het opnieuw.";
+			await recover(error, "Je gok bevestigen is niet gelukt. Probeer het opnieuw.");
 		} finally {
 			submitting.value = false;
 		}
 	}
 
 	async function continueGame(): Promise<void> {
-		await ensureToday();
-		if (!session.value || session.value.state !== "revealing") return;
+		if (submitting.value) return;
+		submitting.value = true;
 		try {
+			await ensureToday();
+			if (!initialized.value || gameDate.value !== getAmsterdamDate() || !session.value || session.value.state !== "revealing") return;
 			session.value = await provider.advanceToNextRound(session.value);
-			saveSession();
+			saveDraft();
+			notice.value = null;
 			await refreshProviderViews();
 		} catch (error) {
-			console.error("De volgende kerk kon niet worden geopend.", error);
-			notice.value = "Doorgaan naar de volgende kerk is niet gelukt.";
+			await recover(error, "Doorgaan naar de volgende kerk is niet gelukt.");
+		} finally {
+			submitting.value = false;
 		}
 	}
 
 	onMounted(() => {
-		void ensureToday().then(refreshProviderViews);
-		rolloverTimer = window.setInterval(() => {
-			void ensureToday();
-		}, 30_000);
+		void ensureToday();
+		rolloverTimer = window.setInterval(() => { void ensureToday(); }, 30_000);
 	});
-	onUnmounted(() => {
-		if (rolloverTimer !== undefined) window.clearInterval(rolloverTimer);
-	});
-
-	return {
-		challenge,
-		initialized,
-		session,
-		notice,
-		submitting,
-		currentPrompt,
-		revealResult,
-		gameResult,
-		startGame,
-		selectGuess,
-		confirmGuess,
-		continueGame,
-	};
+	onUnmounted(() => { if (rolloverTimer !== undefined) window.clearInterval(rolloverTimer); });
+	return { challenge, initialized, session, notice, submitting, currentPrompt, revealResult, gameResult, startGame, selectGuess, confirmGuess, continueGame, retry };
 }

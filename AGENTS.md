@@ -2,7 +2,7 @@
 
 ## Project
 
-Kerkrader.nl is a Dutch-language daily church-geography guessing game. Players use a clue and church image to guess a location on a satellite map, reveal the answer, and compare distance-based points. The current playable flow uses mock data; see [Product](docs/PRODUCT.md) for scope and status.
+Kerkrader.nl is a Dutch-language daily church-geography guessing game. Players use a clue and church image to guess a location on a satellite map, reveal the answer, and compare distance-based points. Local gameplay uses seeded data and the Nitro API; see [Product](docs/PRODUCT.md) for scope and status.
 
 ## Stack and structure
 
@@ -36,12 +36,12 @@ npm test
 npm run build
 ```
 
-`npm test` includes DynamoDB Local integration tests and needs the local table running. Use `npm run test:game` for game-logic tests without Docker. Deployment builds and safe Terraform validation are documented in [Development](docs/DEVELOPMENT.md).
+`npm test` includes DynamoDB Local integration tests and needs DynamoDB Local running. Use `npm run test:game` for game-logic tests without Docker. Deployment builds and safe Terraform validation are documented in [Development](docs/DEVELOPMENT.md).
 
 ## Boundaries and conventions
 
 - Keep presentation in Vue components and gameplay transitions behind the typed `GameProvider`; share existing contracts in `app/game/models.ts` and coordinate changes with backend owners.
-- Treat the mock provider as local/demo behavior only: its answer data and score calculation are exposed to the browser. Production answer validation and scoring must be server-authoritative.
+- Keep answer validation and scoring server-authoritative; seed data must never be bundled into the browser.
 - Keep server-only data and AWS access in `server/`; use runtime configuration rather than hard-coded environment-specific values.
 - Store church media references as relative object keys under `media/churches/{opaque-id}/`; resolve them from the configured public media base URL. Never put church names, coordinates, or challenge answers in object keys or media metadata.
 - Keep player-facing copy in Dutch and technical documentation in English. Follow existing formatting, types, localized copy, responsive layout, and accessible interaction patterns.

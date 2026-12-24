@@ -66,17 +66,21 @@
 					{{ shareLabel }} <span aria-hidden="true">↗</span>
 				</button>
 				<NuxtLink class="button button--secondary" to="/">Terug naar Kerkrader.nl</NuxtLink>
+				<DevResetGame />
 			</div>
 			<p v-if="shareMessage" class="share-message" role="status">{{ shareMessage }}</p>
 		</main>
-		<div v-else class="loading-panel panel" role="status">Je resultaat wordt geladen…</div>
+		<div v-else class="loading-panel panel" role="status">
+			<p>{{ notice || "Je resultaat wordt geladen…" }}</p>
+			<button v-if="notice" class="button button--primary" type="button" @click="retry">Probeer opnieuw</button>
+		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
 import { millisecondsUntilNextAmsterdamDay } from "../game/dailyDate";
 
-const { gameResult, initialized } = useDailyGame();
+const { gameResult, initialized, notice, retry } = useDailyGame();
 const millisecondsLeft = ref(millisecondsUntilNextAmsterdamDay());
 const shareMessage = ref("");
 let countdownTimer: number | undefined;
