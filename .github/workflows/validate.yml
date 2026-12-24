@@ -18,13 +18,14 @@ jobs:
       NUXT_DYNAMODB_CHURCHES_TABLE: churches
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: docker compose up -d
-      - run: npm run db:init
       - run: npm run db:init
       - run: npm run lint
       - run: npm run typecheck
@@ -37,9 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.10.5
+          terraform_version: 1.17.3
       - run: terraform fmt -check -recursive infra
       - run: terraform -chdir=infra init -backend=false -input=false
       - run: terraform -chdir=infra validate

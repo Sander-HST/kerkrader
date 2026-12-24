@@ -1,11 +1,13 @@
 export default defineEventHandler(async (event) => {
-	const date = getRouterParam(event, "date");
+	getRouterParam(event, "date");
 
 	// TODO: validate date is no later than today (allow users to guess for today and past dates, but not future dates)
 
-	const index = Number(getRouterParam(event, "index"));
+	Number(getRouterParam(event, "index"));
 
 	const { lat, lng } = await readBody(event);
+	void lat;
+	void lng;
 
 	// TODO: Implement game engine logic
 

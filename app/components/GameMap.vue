@@ -50,11 +50,11 @@
 			<form class="coordinate-entry__form" @submit.prevent="submitCoordinates">
 				<label>
 					Breedtegraad
-					<input v-model="latitudeInput" inputmode="decimal" type="number" step="any" min="-90" max="90" />
+					<input v-model="latitudeInput" inputmode="decimal" type="number" step="any" min="-90" max="90">
 				</label>
 				<label>
 					Lengtegraad
-					<input v-model="longitudeInput" inputmode="decimal" type="number" step="any" min="-180" max="180" />
+					<input v-model="longitudeInput" inputmode="decimal" type="number" step="any" min="-180" max="180">
 				</label>
 				<button class="button button--secondary" type="submit" :disabled="!validCoordinates">
 					Plaats marker

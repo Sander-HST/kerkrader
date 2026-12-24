@@ -4,8 +4,8 @@ import {
 	DescribeTableCommand,
 	ResourceInUseException,
 	ResourceNotFoundException,
+	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { waitUntilTableExists } from "@aws-sdk/client-dynamodb";
 
 const endpoint = process.env.NUXT_DYNAMODB_ENDPOINT || process.env.DYNAMODB_ENDPOINT;
 const useLocal =

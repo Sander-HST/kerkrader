@@ -1,7 +1,17 @@
 services:
+  dynamodb-volume-init:
+    image: amazon/dynamodb-local:2.6.1
+    user: root
+    entrypoint: ["sh", "-c", "chown 1000:1000 /home/dynamodblocal/data"]
+    volumes:
+      - dynamodb_data:/home/dynamodblocal/data
+
   dynamodb-local:
     image: amazon/dynamodb-local:2.6.1
     command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    depends_on:
+      dynamodb-volume-init:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:

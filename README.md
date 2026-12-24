@@ -1,51 +1,49 @@
 # Kerkrader.nl
 
-Kerkrader.nl is a Dutch daily church-location guessing game built with Nuxt. The frontend mock challenge has five rounds; players place a guess on a satellite map, reveal the answer, and earn up to 5,000 points total.
+**A daily geography game about finding Dutch churches.**
+
+Kerkrader.nl turns church architecture and geography into a five-round guessing game. Read a clue, study the church image, and place a pin on a satellite map. Each reveal shows the real location, your distance from it, and points earned. Finish the challenge and share your score without spoiling the answers.
+
+> **Project status:** The frontend is playable with a browser-side mock provider. Church images are placeholders, the small dataset repeats, and server-authoritative gameplay is not implemented yet. AWS infrastructure and deployment workflows are configured, but a live deployment has not been verified.
+
+## The experience
+
+- **A new daily challenge:** five churches in an order determined by the Amsterdam calendar date.
+- **Explore and guess:** navigate satellite imagery, place a marker, and adjust it before submitting. Coordinates can also be entered manually.
+- **Learn from the reveal:** see the church, the correct location, your distance, and a distance-based score of up to 1,000 points per round.
+- **Pick up where you left off:** local progress and an unsubmitted marker are restored for the current challenge.
+- **Share without spoilers:** results can be shared or copied without revealing the church names or locations.
+
+The interface is in Dutch and designed for desktop and mobile, with a warm, understated church-inspired visual style.
+
+## Engineering highlights
+
+- **Typed game boundary:** a `GameProvider` separates Vue presentation from game operations and supports a future asynchronous API-backed implementation.
+- **Interactive map:** Leaflet displays configurable satellite imagery inside a client-only boundary, keeping the Nuxt application compatible with prerendering.
+- **Full-stack foundation:** Nuxt 4, Vue 3, TypeScript, and Nitro sit alongside a DynamoDB repository and local database integration tests.
+- **Serverless infrastructure:** Terraform defines a private S3 and CloudFront frontend, plus API Gateway, a Nitro Lambda, and on-demand DynamoDB. GitHub Actions uses AWS OIDC for the configured deployment workflow.
+
+The current mock includes answer data and score calculation in the browser, so it is a demo rather than a cheat-resistant production implementation. See [Architecture](docs/ARCHITECTURE.md) for what is implemented and what remains planned.
 
 ## Run locally
 
-Requirements: Node.js 22.12 or newer and npm.
+Requires Node.js 22.22.3+ within Node 22, 24.15.0+ within Node 24, or Node 26+, and npm:
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000`. To run the gameplay logic tests and production build:
+Open [http://localhost:3000](http://localhost:3000). Docker and DynamoDB Local are optional for the mock game and required for the database integration test. See [Development](docs/DEVELOPMENT.md) for setup and validation commands.
 
-```powershell
-npm test
-npm run build
-```
+## Explore the repository
 
-## Game provider contract
+| Area | What it contains |
+| --- | --- |
+| [app/](app/README.md) | Pages, components, game logic, and the mock provider |
+| [server/](server/README.md) | Nitro API scaffolding and DynamoDB access |
+| [infra/](infra/README.md) | Terraform definitions for the AWS deployment |
+| [docs/](docs/ARCHITECTURE.md) | Product, architecture, development, and roadmap documentation |
+| [tests/](tests/) | Game logic and DynamoDB Local tests |
 
-The public provider types live in `app/game/models.ts`. `GameProvider` supplies:
-
-- `getDailyChallenge(date)` for the challenge metadata and ordered church identifiers.
-- `startOrResumeGame(challenge, existing)` for session creation/restoration.
-- `getCurrentChurch(session)` for pre-guess information only.
-- `submitGuess(session, coordinates)` to validate a guess and advance to reveal.
-- `getRevealResult(session)` and `getGameResult(session)` for post-guess details and final scoring.
-- `advanceToNextRound(session)` to continue or complete a challenge.
-
-Provider operations return `ProviderResponse<T>` (either a value or a `Promise<T>`), so a future Nitro-backed provider can perform network requests without changing the contract. The UI consumes the provider through `app/composables/useDailyGame.ts`; the current default is `mockGameProvider` in `app/game/mockProvider.ts`. Keep answer coordinates, church names, and scoring authority server-side when adding the production provider. The current mock ships its full answer dataset to the browser and is not cheat-proof.
-
-`app/game/geometry.ts` contains the Haversine distance and provisional exponential scoring curve. Scores are capped at 1,000 per round; the decay distance is a configurable constant there. Replace client scoring with the authoritative backend result for production.
-
-Progress (including an unsubmitted marker) is stored in LocalStorage under a versioned key. It is validated when restored and discarded when invalid or from an earlier Amsterdam calendar date. The five mock churches are the same for everyone on a date; their order rotates deterministically by date. This small catalog repeats, so it is only suitable for a playable MVP.
-
-## Map and image assets
-
-The map uses the already-installed `@nuxtjs/leaflet` module and loads inside Vue's `<ClientOnly>` boundary. The default imagery URL is Esri World Imagery. Configure the tile URL at build time with `VITE_MAP_TILE_URL` and its matching Leaflet attribution with `VITE_MAP_TILE_ATTRIBUTION`. If the provider changes, update the attribution too.
-
-The Esri public imagery endpoint is not a guarantee of free or unrestricted production use. Its imagery, service terms, attribution rules, rate limits, and availability may vary; review the current Esri and data-contributor terms before public production use. The default attribution is shown on the map.
-
-`public/images/church-placeholder.svg` is an explicitly marked schematic, not a photograph of any featured church. Replace it with appropriately licensed, verified church photos before launch. The mock descriptions are intentionally brief; verify historical and architectural copy with reliable sources before production.
-
-## Scope and limitations
-
-- No accounts, backend API, Nitro routes, AWS resources, analytics, or leaderboards are included.
-- The client mock is the only game provider in this MVP; its challenge catalog and scoring are not suitable as production authority.
-- The official municipality link is a lighthearted external link, not an endorsement.
-- The existing landing page remains the project-owned entry route. The playable flow and results are at `/raad` and `/resultaat`.
+For the product scope, see [Product](docs/PRODUCT.md); for current milestones, see [Roadmap](docs/ROADMAP.md). Contributors and coding agents can start with [AGENTS.md](AGENTS.md).
