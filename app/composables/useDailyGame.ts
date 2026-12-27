@@ -73,6 +73,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			gameResult.value = null;
 			return;
 		}
+		if (active.state === "guessing") revealResult.value = null;
 		const prompt = active.state !== "completed" ? await provider.getCurrentChurch(active) : null;
 		const reveal = active.state !== "guessing" ? await provider.getRevealResult(active) : null;
 		const result = active.state === "completed" ? await provider.getGameResult(active) : null;
@@ -171,12 +172,15 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 		}
 	}
 
-	function selectGuess(coordinates: Coordinates): void {
+	function selectGuess(coordinates: Coordinates | null): void {
 		if (getAmsterdamDate() !== gameDate.value) { void ensureToday(); return; }
 		if (!session.value || session.value.state !== "guessing") return;
-		if (!Number.isFinite(coordinates.lat) || !Number.isFinite(coordinates.lng) ||
-			coordinates.lat < -90 || coordinates.lat > 90 || coordinates.lng < -180 || coordinates.lng > 180) return;
-		session.value = { ...session.value, draftGuess: { ...coordinates } };
+		if (coordinates && (!Number.isFinite(coordinates.lat) || !Number.isFinite(coordinates.lng) ||
+			coordinates.lat < -90 || coordinates.lat > 90 || coordinates.lng < -180 || coordinates.lng > 180)) return;
+		session.value = {
+			...session.value,
+			draftGuess: coordinates ? { ...coordinates } : null,
+		};
 		saveDraft();
 	}
 
@@ -186,7 +190,9 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 		try {
 			await ensureToday();
 			if (!initialized.value || gameDate.value !== getAmsterdamDate() || !session.value || session.value.state !== "guessing") return;
-			session.value = await provider.submitGuess(session.value, coordinates);
+			const submitted = await provider.submitGuess(session.value, coordinates);
+			revealResult.value = null;
+			session.value = submitted;
 			saveDraft();
 			notice.value = null;
 			await refreshProviderViews();

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { getAmsterdamDate, millisecondsUntilNextAmsterdamDay } from "../app/game/dailyDate.ts";
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../app/game/geometry.ts";
+import { formatRevealDistance, revealFeedback, revealPoints } from "../app/game/revealPresentation.ts";
 import { isDevGameResetEnabled } from "../server/utils/dev-game-reset.ts";
 import {
 	isValidChallengeDate,
@@ -15,6 +16,18 @@ import {
 	CHURCH_PLACEHOLDER_IMAGE,
 	resolveMediaUrl,
 } from "../app/game/media.ts";
+
+test("reveal presentation formats authoritative distances and wraps map points", () => {
+	assert.equal(formatRevealDistance(0), "0 meter");
+	assert.equal(formatRevealDistance(0.999), "999 meter");
+	assert.equal(formatRevealDistance(12345.6), "12.345,6 km");
+	assert.equal(revealFeedback(0), "Heilige precisie!");
+	assert.equal(revealFeedback(1), "Wat een scherpe blik!");
+	assert.equal(revealFeedback(25), "Je zat in de buurt!");
+	assert.equal(revealFeedback(100), "Een mooie ontdekkingsreis!");
+	assert.deepEqual(revealPoints({ lat: 0, lng: -179 }, { lat: 1, lng: 179 }), [[0, 181], [1, 179]]);
+	assert.deepEqual(revealPoints({ lat: 52, lng: 5 }, { lat: 52, lng: 5 }), [[52, 5], [52, 5]]);
+});
 
 test("development reset requires the flag, development mode, and a local database", () => {
 	assert.equal(isDevGameResetEnabled(true, true, true, "http://localhost:8000"), true);

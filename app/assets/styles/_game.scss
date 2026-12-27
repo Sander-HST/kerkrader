@@ -442,7 +442,7 @@
 }
 
 .game-map {
-	background: #e8e5d8;
+	background: #d9d8cf;
 }
 
 .game-map__canvas {
@@ -453,6 +453,45 @@
 .game-map .leaflet-container {
 	z-index: 0;
 	font-family: var(--font-body);
+	background: #d9d8cf;
+}
+
+.game-map .game-map__guess-pin,
+.game-map .game-map__answer-pin {
+	filter: drop-shadow(0 2px 3px rgb(41 45 42 / 55%));
+}
+
+.game-map .game-map__guess-pin--coincident {
+	margin-left: -35px !important;
+}
+
+.game-map .game-map__reveal-line {
+	filter: drop-shadow(0 1px 2px #172b22);
+}
+
+.game-map .game-map__reveal-line--animated {
+	animation: reveal-line 1.2s ease-out;
+}
+
+.game-map .game-map__distance {
+	border: 0;
+	border-radius: 1rem;
+	padding: 0.3rem 0.6rem;
+	background: #fff9eb;
+	color: #233b30;
+	font-weight: 700;
+	box-shadow: 0 1px 5px rgb(0 0 0 / 45%);
+}
+
+@keyframes reveal-line {
+	from { stroke-dashoffset: 30; opacity: 0; }
+	to { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.game-map .game-map__reveal-line--animated {
+		animation: none;
+	}
 }
 
 .game-map__fallback {
@@ -578,6 +617,12 @@
 
 .reveal-card__distance span {
 	color: var(--color-brick);
+}
+
+.reveal-card__feedback {
+	margin: 0 0 0.5rem;
+	color: var(--color-moss);
+	font-weight: 700;
 }
 
 .reveal-card__description {

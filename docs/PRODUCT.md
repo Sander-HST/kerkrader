@@ -12,6 +12,7 @@ The visual identity should feel warm and subtly church-themed rather than solemn
 - A short sequence of church photographs and contextual clues.
 - A satellite map for placing and revising a location guess; reveal the correct place after submission.
 - A distance and score for each round, followed by a total challenge result.
+- Reveal feedback uses the server-reported distance for presentation only: under 1 km, under 25 km, under 100 km, and 100 km or more. It does not change scoring.
 - Progress restoration during the current local day and a spoiler-free result-sharing option.
 - Dutch player-facing copy, responsive presentation, and accessible feedback/controls.
 

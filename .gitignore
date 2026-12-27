@@ -1,6 +1,7 @@
 # Nuxt dev/build outputs
 .output
 .data
+/data/cartography/
 .nuxt
 .nitro
 .cache
@@ -33,3 +34,6 @@ logs
 .env
 .env.*
 !.env.example
+
+# Open Street Map data
+openstreetmapdata

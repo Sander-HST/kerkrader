@@ -106,6 +106,8 @@ The photo viewer loads only the current authorized prompt's media. Future-round 
 
 Map tile URL and attribution are build-time `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values. Both must match the selected provider's usage and attribution terms. The current default is Esri World Imagery and is not a guarantee of unrestricted production use.
 
+The isolated Netherlands OSM vector-tile profile and source-layer contract are documented in [Cartography](CARTOGRAPHY.md). They produce a public PMTiles artifact but are not wired into gameplay, Nuxt assets, Terraform, or deployment; the current map remains Esri imagery. The archive contains public OSM-derived geography only and is not a source of game church records or answer data.
+
 ## Local and production data configuration
 
 - **Local:** Docker Compose runs DynamoDB Local on `http://localhost:8000` and MinIO's S3-compatible API on `http://localhost:9000`, each with persistent named storage. `npm run db:init` idempotently creates the churches, sessions, and daily-challenges tables and enables session TTL; `npm run db:seed` upserts the five local records.
