@@ -18,6 +18,7 @@ flowchart LR
     DNS --> CDN["CloudFront<br/>ACM TLS"]
     CDN -->|static routes and assets| S3["Private S3 static site"]
     CDN -->|/media/* via OAC| Media["Private S3 church media"]
+    CDN -->|/maps/* via OAC<br/>ranges + immutable versions| Maps["Private S3 map archives"]
     CDN -->|/api/*, no cache| APIGW["API Gateway HTTP API"]
     APIGW --> Lambda["Nitro single AWS Lambda"]
     Lambda --> Repo["Server repository layer"]
@@ -26,9 +27,11 @@ flowchart LR
     Lambda --> Logs["CloudWatch Logs"]
 
     Actions["GitHub Actions"] -->|OIDC| DeployRole["Scoped AWS deploy role"]
+    MapActions["Manual map workflow<br/>protected publish job"] -->|separate OIDC| MapRole["Scoped map publisher"]
     DeployRole --> TF["Terraform apply<br/>approved plan"]
     DeployRole --> S3
     DeployRole --> CDN
+    MapRole --> Maps
     TF --> AWS["AWS resources"]
     TF --> State["Pre-existing S3 Terraform state"]
   end
@@ -97,7 +100,7 @@ The photo viewer loads only the current authorized prompt's media. Future-round 
 
 Map tile URL and attribution are build-time `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values. Both must match the selected provider's usage and attribution terms. The current default is Esri World Imagery and is not a guarantee of unrestricted production use.
 
-The isolated Netherlands OSM vector-tile profile and source-layer contract are documented in [Cartography](CARTOGRAPHY.md). They produce a public PMTiles artifact but are not wired into gameplay, Nuxt assets, Terraform, or deployment; the current map remains Esri imagery. The archive contains public OSM-derived geography only and is not a source of game church records or answer data.
+The isolated Netherlands OSM vector-tile profile and source-layer contract are documented in [Cartography](CARTOGRAPHY.md). A separate manually dispatched workflow builds/validates the PMTiles artifact and may publish immutable versions plus a short-cache active pointer to a private S3 map origin through the existing CloudFront distribution. Generation-only runs have no AWS permissions; the publisher uses a separate protected-environment OIDC role. The artifact is not bundled into frontend releases or wired into gameplay; the current map remains Esri imagery. It contains public OSM-derived geography only and is not a source of game church records or answer data.
 
 ## Local and production data configuration
 
@@ -108,7 +111,7 @@ The isolated Netherlands OSM vector-tile profile and source-layer contract are d
 
 ## Deployment boundaries
 
-Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static and media origins, CloudFront routing (`/media/*` to media and `/api/*` to API Gateway), Route 53, and ACM in `us-east-1`. GitHub Actions accepts only an explicitly selected version on its matching release branch, validates the commit, uses OIDC to obtain AWS credentials, builds Lambda and static artifacts, plans in one job, then applies that exact saved plan and publishes the frontend in a separate job. The plan and matching build outputs are transferred via the private state bucket. See [Deployment](DEPLOYMENT.md). Terraform state uses a separately bootstrapped S3 bucket.
+Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static, media, and map origins, CloudFront routing (`/media/*`, `/maps/*`, and `/api/*`), Route 53, and ACM in `us-east-1`. The normal frontend release workflow publishes only the static-site bucket. The separate manual map workflow generates without AWS privileges, then uses a dedicated protected-environment OIDC role for explicit publication or rollback. The ordinary deployment role manages infrastructure but has no object-level map access. See [Deployment](DEPLOYMENT.md) and [Cartography](CARTOGRAPHY.md). Terraform state uses a separately bootstrapped S3 bucket.
 
 These are configured deployment artifacts only. Do not infer that production is deployed or modify/provision live resources without explicit authorization.
 

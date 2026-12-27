@@ -8,6 +8,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { tileForCoordinate, validateArchive } from '../tools/cartography/verify-archive.mjs';
+import { prepareRelease, prepareRollback } from '../tools/cartography/prepare-release.mjs';
+import { verifyRange } from '../tools/cartography/verify-range.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONTRACT_PATH = path.join(ROOT, 'tools/cartography/contract.json');
@@ -328,5 +330,125 @@ test('range server returns bounded byte ranges without sending the archive', asy
     assert.equal(response.headers.get('accept-ranges'), 'bytes');
     assert.equal(response.headers.get('content-length'), '127');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), fixture.archive.subarray(0, 127));
+    const result = await verifyRange(`http://127.0.0.1:${port}/archive.pmtiles`, fixture.archivePath);
+    assert.equal(result.status, 206);
+    assert.equal(result.size_bytes, fixture.archive.length);
   });
+});
+
+test('prepares a versioned publication manifest only for validated immutable archive metadata', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-publish-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  const buildManifestPath = path.join(directory, 'build-manifest.json');
+  const outputDirectory = path.join(directory, 'release');
+  const buildManifest = JSON.parse(await readFile(fixture.manifestPath, 'utf8'));
+  Object.assign(buildManifest, {
+    created_at: '2026-12-27T00:00:00.000Z',
+    profile_sha256: 'c'.repeat(64),
+    minzoom: CONTRACT.minzoom,
+    maxzoom: CONTRACT.maxzoom,
+    bounds: CONTRACT.bounds,
+    osm: {
+      ...buildManifest.osm,
+      source_url: 'https://download.geofabrik.de/europe/netherlands-261226.osm.pbf'
+    },
+    water_polygons: {
+      ...buildManifest.water_polygons,
+      source_date: '2026-12-27',
+      source_url: 'https://osmdata.openstreetmap.de/data/water-polygons.html'
+    },
+    validation: {
+      addressed_tiles: 1,
+      verified_samples: CONTRACT.sample_tiles.map(({ name }) => name),
+      layers: Object.keys(CONTRACT.layers),
+      compressed_tile_bytes: { p50: 10, p95: 20, p99: 30, maximum: 30 }
+    }
+  });
+  await writeFile(buildManifestPath, JSON.stringify(buildManifest));
+
+  const result = await prepareRelease({
+    archivePath: fixture.archivePath,
+    buildManifestPath,
+    version: 'nl-20261226',
+    outputDirectory
+  });
+  const versionedManifest = JSON.parse(await readFile(path.join(outputDirectory, result.manifestName), 'utf8'));
+  const active = JSON.parse(await readFile(path.join(outputDirectory, 'active.json'), 'utf8'));
+  assert.equal(versionedManifest.schema_version, 1);
+  assert.equal(versionedManifest.archive.path, '/maps/tiles/nl-20261226.pmtiles');
+  assert.equal(versionedManifest.archive.sha256, buildManifest.artifact.sha256);
+  assert.equal(active.manifest, '/maps/manifests/nl-20261226.json');
+  assert.equal(active.archive, versionedManifest.archive.path);
+  assert.equal(active.size_bytes, fixture.archive.length);
+  const rollbackDirectory = path.join(directory, 'rollback');
+  await prepareRollback({
+    archivePath: fixture.archivePath,
+    versionedManifestPath: path.join(outputDirectory, result.manifestName),
+    version: 'nl-20261226',
+    outputDirectory: rollbackDirectory
+  });
+  const rollbackPointer = JSON.parse(await readFile(path.join(rollbackDirectory, 'active.json'), 'utf8'));
+  assert.equal(rollbackPointer.version, 'nl-20261226');
+  const corruptManifestPath = path.join(directory, 'corrupt-manifest.json');
+  await writeFile(corruptManifestPath, JSON.stringify({
+    ...buildManifest,
+    artifact: { ...buildManifest.artifact, sha256: 'f'.repeat(64) }
+  }));
+  await assert.rejects(prepareRelease({
+    archivePath: fixture.archivePath,
+    buildManifestPath: corruptManifestPath,
+    version: 'nl-20261226',
+    outputDirectory: path.join(directory, 'corrupt-release')
+  }), /Build manifest archive size or SHA-256 does not match the archive/);
+  await assert.rejects(prepareRelease({
+    archivePath: fixture.archivePath,
+    buildManifestPath,
+    version: 'nl-20261227',
+    outputDirectory
+  }), /Version does not match the OSM source date/);
+});
+
+test('PowerShell existing-archive publisher validates without invoking AWS', {
+  skip: spawnSync('pwsh', ['--version'], { encoding: 'utf8' }).status !== 0
+}, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-powershell-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  const buildManifestPath = path.join(directory, 'build-manifest.json');
+  const buildManifest = JSON.parse(await readFile(fixture.manifestPath, 'utf8'));
+  Object.assign(buildManifest, {
+    created_at: '2026-12-27T00:00:00.000Z',
+    profile_sha256: 'c'.repeat(64),
+    minzoom: CONTRACT.minzoom,
+    maxzoom: CONTRACT.maxzoom,
+    bounds: CONTRACT.bounds,
+    osm: {
+      ...buildManifest.osm,
+      source_url: 'https://download.geofabrik.de/europe/netherlands-261226.osm.pbf'
+    },
+    water_polygons: {
+      ...buildManifest.water_polygons,
+      source_date: '2026-12-27',
+      source_url: 'https://osmdata.openstreetmap.de/data/water-polygons.html'
+    },
+    validation: {
+      addressed_tiles: 1,
+      verified_samples: CONTRACT.sample_tiles.map(({ name }) => name),
+      layers: Object.keys(CONTRACT.layers),
+      compressed_tile_bytes: { p50: 10, p95: 20, p99: 30, maximum: 30 }
+    }
+  });
+  await writeFile(buildManifestPath, JSON.stringify(buildManifest));
+
+  const script = path.join(ROOT, 'tools/cartography/publish-existing.ps1');
+  const result = spawnSync('pwsh', [
+    '-NoProfile',
+    '-File', script,
+    '-ArchivePath', fixture.archivePath,
+    '-BuildManifestPath', buildManifestPath,
+    '-Version', 'nl-20261226'
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /Validation-only complete\. No AWS commands were run/);
 });

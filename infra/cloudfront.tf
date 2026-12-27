@@ -14,6 +14,14 @@ resource "aws_cloudfront_origin_access_control" "media" {
   signing_protocol                  = "sigv4"
 }
 
+resource "aws_cloudfront_origin_access_control" "maps" {
+  name                              = "${local.name_prefix}-maps-oac"
+  description                       = "Private access from the Kerkrader CloudFront distribution to map archives."
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
 resource "aws_cloudfront_function" "pretty_urls" {
   name    = "${local.name_prefix}-pretty-urls"
   runtime = "cloudfront-js-2.0"
@@ -104,6 +112,84 @@ resource "aws_cloudfront_cache_policy" "media" {
   }
 }
 
+resource "aws_cloudfront_cache_policy" "maps_immutable" {
+  name        = "${local.name_prefix}-maps-immutable"
+  min_ttl     = 31536000
+  default_ttl = 31536000
+  max_ttl     = 31536000
+
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_brotli = false
+    enable_accept_encoding_gzip   = false
+
+    cookies_config {
+      cookie_behavior = "none"
+    }
+
+    headers_config {
+      header_behavior = "whitelist"
+      headers {
+        items = ["Origin"]
+      }
+    }
+
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+  }
+}
+
+resource "aws_cloudfront_cache_policy" "maps_active" {
+  name        = "${local.name_prefix}-maps-active"
+  min_ttl     = 0
+  default_ttl = 60
+  max_ttl     = 300
+
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_brotli = false
+    enable_accept_encoding_gzip   = false
+
+    cookies_config {
+      cookie_behavior = "none"
+    }
+
+    headers_config {
+      header_behavior = "whitelist"
+      headers {
+        items = ["Origin"]
+      }
+    }
+
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+  }
+}
+
+resource "aws_cloudfront_origin_request_policy" "maps" {
+  name = "${local.name_prefix}-maps-forward"
+
+  cookies_config {
+    cookie_behavior = "none"
+  }
+
+  headers_config {
+    header_behavior = "whitelist"
+    headers {
+      items = [
+        "Access-Control-Request-Headers",
+        "Access-Control-Request-Method",
+        "Origin",
+        "Range",
+      ]
+    }
+  }
+
+  query_strings_config {
+    query_string_behavior = "none"
+  }
+}
+
 resource "aws_cloudfront_origin_request_policy" "api" {
   name = "${local.name_prefix}-api-forward"
 
@@ -154,6 +240,12 @@ resource "aws_cloudfront_distribution" "site" {
   }
 
   origin {
+    domain_name              = aws_s3_bucket.maps.bucket_regional_domain_name
+    origin_id                = "private-maps-s3"
+    origin_access_control_id = aws_cloudfront_origin_access_control.maps.id
+  }
+
+  origin {
     domain_name = trimprefix(aws_apigatewayv2_api.http.api_endpoint, "https://")
     origin_id   = "http-api"
 
@@ -177,6 +269,39 @@ resource "aws_cloudfront_distribution" "site" {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.pretty_urls.arn
     }
+  }
+
+  ordered_cache_behavior {
+    path_pattern             = "/maps/active.json"
+    target_origin_id         = "private-maps-s3"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = false
+    cache_policy_id          = aws_cloudfront_cache_policy.maps_active.id
+    origin_request_policy_id = aws_cloudfront_origin_request_policy.maps.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern             = "/maps/manifests/*"
+    target_origin_id         = "private-maps-s3"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = false
+    cache_policy_id          = aws_cloudfront_cache_policy.maps_immutable.id
+    origin_request_policy_id = aws_cloudfront_origin_request_policy.maps.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern             = "/maps/tiles/*"
+    target_origin_id         = "private-maps-s3"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = false
+    cache_policy_id          = aws_cloudfront_cache_policy.maps_immutable.id
+    origin_request_policy_id = aws_cloudfront_origin_request_policy.maps.id
   }
 
   ordered_cache_behavior {
@@ -223,6 +348,11 @@ resource "aws_s3_bucket_policy" "media" {
   policy = data.aws_iam_policy_document.media_read.json
 }
 
+resource "aws_s3_bucket_policy" "maps" {
+  bucket = aws_s3_bucket.maps.id
+  policy = data.aws_iam_policy_document.maps_read.json
+}
+
 data "aws_iam_policy_document" "site_read" {
   statement {
     actions   = ["s3:GetObject"]
@@ -245,6 +375,24 @@ data "aws_iam_policy_document" "media_read" {
   statement {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.media.arn}/*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.site.arn]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "maps_read" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.maps.arn}/*"]
 
     principals {
       type        = "Service"

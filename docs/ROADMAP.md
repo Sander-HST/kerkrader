@@ -80,5 +80,5 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Deliverables:** pinned Planetiler profile, Netherlands PMTiles build and manifest, archive/sample validation, range-access smoke test, and ODbL/attribution guidance.
 - **Acceptance criteria:** a verified full Netherlands archive covers all provinces and Wadden Islands; source provenance, actual resource/tile-size metrics, and byte-range access are recorded.
 - **Dependencies:** none for the isolated profile and contract.
-- **Status:** profile, build wrapper, fixture tests, archive validator, and local range server are present. A national build was reported by the user; archive validation and actual-archive range access remain unverified. See [Cartography](CARTOGRAPHY.md).
+- **Status:** profile, build wrapper, fixture tests, archive validator, local range server, manual generation/publishing workflow, local PowerShell publisher, private map origin, and scoped publisher role are configured in code. The maintainer confirms the national archive passed validation and local byte-range checks; Terraform apply and production publication remain unverified. See [Cartography](CARTOGRAPHY.md).
 
