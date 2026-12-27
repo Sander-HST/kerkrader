@@ -107,15 +107,21 @@ layers:
         include_when:
           highway:
             - motorway
+            - motorway_link
             - trunk
+            - trunk_link
             - primary
+            - primary_link
             - secondary
+            - secondary_link
             - tertiary
+            - tertiary_link
             - unclassified
             - residential
             - living_street
             - service
             - track
+            - bridleway
             - pedestrian
             - footway
             - cycleway
@@ -126,6 +132,7 @@ layers:
             10:
               highway:
                 - tertiary
+                - tertiary_link
                 - unclassified
                 - residential
                 - living_street
@@ -133,6 +140,7 @@ layers:
               highway:
                 - service
                 - track
+                - bridleway
                 - pedestrian
                 - footway
                 - cycleway
@@ -202,6 +210,10 @@ layers:
               - church
               - cathedral
               - chapel
+              - mosque
+              - synagogue
+              - temple
+              - shrine
             amenity: place_of_worship
         attributes:
           - key: class
@@ -243,10 +255,21 @@ layers:
         geometry: any
         min_zoom: 12
         include_when:
-          amenity: place_of_worship
+          __any__:
+            amenity: place_of_worship
+            building:
+              - mosque
+              - synagogue
+              - temple
+              - shrine
+            historic:
+              - wayside_shrine
+              - wayside_cross
         exclude_when:
           __any__:
-            religion: christian
+            __all__:
+              amenity: place_of_worship
+              religion: christian
             building:
               - church
               - cathedral
@@ -262,9 +285,23 @@ layers:
     features:
       - source: osm
         geometry: line
-        min_zoom: 4
+        min_zoom:
+          default_value: 8
+          overrides:
+            4:
+              admin_level: '2'
+            5:
+              admin_level: '4'
+            7:
+              admin_level: '6'
         include_when:
-          boundary: administrative
+          __all__:
+            boundary: administrative
+            admin_level:
+              - '2'
+              - '4'
+              - '6'
+              - '8'
         attributes:
           - key: admin_level
             type: integer
@@ -275,7 +312,15 @@ layers:
     features:
       - source: osm
         geometry: point
-        min_zoom: 5
+        min_zoom:
+          default_value: 12
+          overrides:
+            5:
+              place: city
+            7:
+              place: town
+            9:
+              place: village
         include_when:
           place:
             - city
@@ -397,3 +442,61 @@ examples:
           class: other_worship_site
           religion: jewish
           name: Example Synagogue
+  - name: Church matched by multiple tags is emitted once
+    input:
+      source: osm
+      geometry: polygon
+      tags:
+        building: church
+        amenity: place_of_worship
+        religion: christian
+        name: Example Church
+    output:
+      - layer: churches
+        geometry: polygon
+        min_zoom: 12
+        tags:
+          class: church
+          building: church
+          religion: christian
+          name: Example Church
+      - layer: church_labels
+        geometry: point
+        min_zoom: 13
+        tags:
+          name: Example Church
+          building: church
+          religion: christian
+  - name: Religious building without an amenity tag stays separate
+    input:
+      source: osm
+      geometry: polygon
+      tags:
+        building: mosque
+        religion: muslim
+        name: Example Mosque
+    output:
+      - layer: religious_sites
+        geometry: polygon
+        min_zoom: 12
+        tags:
+          class: other_worship_site
+          building: mosque
+          religion: muslim
+          name: Example Mosque
+  - name: Christian wayside cross remains a religious site
+    input:
+      source: osm
+      geometry: point
+      tags:
+        historic: wayside_cross
+        religion: christian
+        name: Example Cross
+    output:
+      - layer: religious_sites
+        geometry: point
+        min_zoom: 12
+        tags:
+          class: other_worship_site
+          religion: christian
+          name: Example Cross

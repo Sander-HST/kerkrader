@@ -44,11 +44,28 @@ function readHeader(archive) {
     maxzoom: archive[101],
     bounds: [
       view.getInt32(102, true) / 1e7,
-      view.getInt32(110, true) / 1e7,
       view.getInt32(106, true) / 1e7,
+      view.getInt32(110, true) / 1e7,
       view.getInt32(114, true) / 1e7
     ]
   };
+}
+
+function validateSections(header, archiveSize) {
+  const sections = [
+    ['root directory', header.rootDirectoryOffset, header.rootDirectoryLength],
+    ['metadata', header.metadataOffset, header.metadataLength],
+    ['leaf directory', header.leafDirectoryOffset, header.leafDirectoryLength],
+    ['tile data', header.tileDataOffset, header.tileDataLength]
+  ];
+  let previousEnd = TILE_HEADER_SIZE;
+  for (const [name, offset, length] of sections) {
+    if (!Number.isSafeInteger(offset + length) || offset < previousEnd || offset + length > archiveSize) {
+      fail(`Invalid ${name} section range`);
+    }
+    previousEnd = offset + length;
+  }
+  if (previousEnd !== archiveSize) fail('Archive has bytes beyond its declared tile data');
 }
 
 function range(archive, offset, length, description) {
@@ -78,7 +95,10 @@ function readVarint(bytes, state) {
     const next = bytes[state.offset];
     state.offset += 1;
     value += (next & 0x7f) * multiplier;
-    if (next < 0x80) return value;
+    if (next < 0x80) {
+      if (!Number.isSafeInteger(value)) fail('PMTiles directory varint exceeds the safe integer range');
+      return value;
+    }
     multiplier *= 128;
   }
   fail('Invalid PMTiles directory varint');
@@ -281,6 +301,7 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
   const manifest = readJson(Buffer.from(manifestText), 'Build manifest');
   const contract = readJson(Buffer.from(contractText), 'Layer contract');
   const header = readHeader(archive);
+  validateSections(header, archive.length);
 
   if (manifest.schema_version !== contract.schema_version) fail('Manifest schema version does not match the contract');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(manifest.osm?.source_date ?? '')) fail('Manifest has no valid OSM source date');
@@ -318,6 +339,7 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
   const histogram = new Map();
   const visitedDirectories = new Set();
   let tileCount = 0;
+  let directoryEntryCount = 0;
   let maxTileBytes = 0;
 
   function inspectDirectory(directoryBytes, directoryBase, isRoot) {
@@ -328,6 +350,9 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     for (const entry of entries) {
       if (entry.runLength === 0) {
         if (isRoot) {
+          if (entry.offset + entry.length > header.leafDirectoryLength) {
+            fail('PMTiles leaf directory pointer is outside the leaf section');
+          }
           const leaf = range(
             archive,
             header.leafDirectoryOffset + entry.offset,
@@ -339,6 +364,10 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
           fail('PMTiles leaf directory contains another leaf pointer');
         }
         continue;
+      }
+      directoryEntryCount += 1;
+      if (entry.length < 1 || entry.offset + entry.length > header.tileDataLength) {
+        fail(`Invalid tile data range for tile ${entry.id}`);
       }
       const tileBytes = range(
         archive,
@@ -372,6 +401,9 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
   inspectDirectory(rootDirectory, header.rootDirectoryOffset, true);
   if (tileCount !== header.addressedTilesCount) {
     fail(`Directory has ${tileCount} addressed tiles; header declares ${header.addressedTilesCount}`);
+  }
+  if (directoryEntryCount !== header.tileEntriesCount) {
+    fail(`Directory has ${directoryEntryCount} tile entries; header declares ${header.tileEntriesCount}`);
   }
   if (header.tileEntriesCount < 1 || header.tileContentsCount < 1) fail('Archive contains no tile entries');
 

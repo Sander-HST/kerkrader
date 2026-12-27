@@ -118,8 +118,8 @@ function writeHeader(tiles, root, metadata, tileDataOffset) {
   header[101] = CONTRACT.maxzoom;
   const bounds = CONTRACT.bounds;
   header.writeInt32LE(Math.round(bounds[0] * 1e7), 102);
-  header.writeInt32LE(Math.round(bounds[2] * 1e7), 106);
-  header.writeInt32LE(Math.round(bounds[1] * 1e7), 110);
+  header.writeInt32LE(Math.round(bounds[1] * 1e7), 106);
+  header.writeInt32LE(Math.round(bounds[2] * 1e7), 110);
   header.writeInt32LE(Math.round(bounds[3] * 1e7), 114);
   return header;
 }
@@ -160,6 +160,8 @@ test('cartography profile declares every documented contract layer', async () =>
   const ids = [...profile.matchAll(/^\s+- id: ([a-z_]+)$/gm)].map((match) => match[1]);
   assert.deepEqual(ids, Object.keys(CONTRACT.layers));
   assert.match(profile, new RegExp(`^version: ${CONTRACT.schema_version.replaceAll('.', '\\.')}$`, 'm'));
+  const regionalSamples = CONTRACT.sample_tiles.slice(0, 17);
+  assert.equal(new Set(regionalSamples.map((sample) => tileForCoordinate(sample).id)).size, regionalSamples.length);
 });
 
 test('validates PMTiles metadata, full sample coverage, and high-zoom church features', async (t) => {
@@ -171,6 +173,7 @@ test('validates PMTiles metadata, full sample coverage, and high-zoom church fea
   assert.equal(result.addressed_tiles, new Set(CONTRACT.sample_tiles.map((sample) => tileForCoordinate(sample).id)).size);
   assert.equal(result.zoom[0], CONTRACT.minzoom);
   assert.equal(result.zoom[1], CONTRACT.maxzoom);
+  assert.deepEqual(result.bounds, CONTRACT.bounds);
   assert.equal(result.verified_samples.length, CONTRACT.sample_tiles.length);
   assert.ok(result.compressed_tile_bytes.maximum <= CONTRACT.max_tile_bytes);
 });

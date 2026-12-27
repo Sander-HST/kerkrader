@@ -8,31 +8,33 @@ This is a build foundation, not a verified national deliverable. The full Nether
 
 Requirements: Node.js 22+, Java 25+, `curl`, and Linux/macOS with enough local SSD/RAM. The build wrapper downloads the pinned Planetiler v0.12.0 JAR on first use and checks its SHA-256 (`ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352`) before running it. The profile itself is versioned `1.0.0`; its contract is in `tools/cartography/contract.json`.
 
-Download the current Netherlands extract and land/sea polygons to the ignored data directory. Record the source publication date for each downloaded file; the `latest` Geofabrik URL is a mutable convenience URL, not an immutable source version.
+Download a dated Netherlands extract and the land/sea polygons to the ignored data directory. Geofabrik's directory index links to older snapshots using a `YYMMDD` suffix; use the same day as the required ISO `--osm-date`. The build manifest records the exact dated extract URL.
 
 ```sh
 mkdir -p data/cartography/source
-curl -fL https://download.geofabrik.de/europe/netherlands-latest.osm.pbf \
-  -o data/cartography/source/netherlands.osm.pbf
+OSM_VERSION=YYMMDD
+OSM_DATE=20YY-MM-DD
+curl -fL "https://download.geofabrik.de/europe/netherlands-${OSM_VERSION}.osm.pbf" \
+  -o "data/cartography/source/netherlands-${OSM_VERSION}.osm.pbf"
 curl -fL https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip \
   -o data/cartography/source/water-polygons-split-3857.zip
 
 node tools/cartography/build.mjs \
-  --osm data/cartography/source/netherlands.osm.pbf \
-  --osm-date YYYY-MM-DD \
+  --osm "data/cartography/source/netherlands-${OSM_VERSION}.osm.pbf" \
+  --osm-date "$OSM_DATE" \
   --water-polygons data/cartography/source/water-polygons-split-3857.zip \
   --water-date YYYY-MM-DD \
   --output data/cartography/netherlands.pmtiles \
   --heap 8g
 ```
 
-Replace both dates with the source snapshot/download dates. For a subsequent build, retain the exact input files and manifest; pass `--osm-sha256` and `--water-sha256` with the recorded hashes to reject changed inputs. The wrapper records input hashes and sizes, source dates and URLs, the profile hash, Planetiler version/JAR hash, requested bounds/zoom, elapsed time, available disk before the run, observed peak Java RSS (Linux `/proc`), observed temporary-directory size, archive hash/size, and the archive validation summary. Peak temporary disk excludes input files and the final archive. Generated source and output files are not committed.
+Replace `OSM_VERSION` and `OSM_DATE` with the same selected snapshot date (`YYMMDD` and `20YY-MM-DD`), and replace the water date with its download date. The wrapper requires the PBF filename to match that dated Geofabrik snapshot, and the manifest records the corresponding dated URL. For a subsequent build, retain the exact input files and manifest; pass `--osm-sha256` and `--water-sha256` with the recorded hashes to reject changed inputs. The wrapper records input hashes and sizes, source dates and URLs, the profile hash, Planetiler version/JAR hash, requested bounds/zoom, elapsed time, available disk before the run, observed peak Java RSS (Linux `/proc`), observed temporary-directory size, archive hash/size, and the archive validation summary. Peak temporary disk excludes input files and the final archive. Generated source and output files are not committed.
 
 Planetiler's upstream planning guidance is to reserve at least 1 GB plus 5–10 times the PBF size in disk and free RAM of at least half the PBF size. Those are upstream minimum estimates, not measured Netherlands requirements; allow additional space for the water polygons, retained inputs, output, and system headroom. The wrapper defaults to an 8 GB Java heap; adjust `--heap` for available memory. Keep the working/temp directory on local SSD.
 
 The build is limited to `3.2,50.7,7.3,53.7` (west,south,east,north), a rectangle covering the European Netherlands, including the Wadden sample locations and all twelve provinces. The global water-polygons input is clipped to these output bounds. Geofabrik's Netherlands PBF supplies OSM features; the profile does not promise an intentional cross-border buffer, and features may be cut at the extract edge. Caribbean Netherlands is outside the extent and is excluded. The boundary layer contains OSM administrative boundary geometry; it does not infer borders from the rectangle.
 
-The exact PBF checksum plus snapshot date in the generated manifest identify the source used. Since Geofabrik's `latest` URL changes, reproducibility requires keeping the local PBF (or obtaining the same dated extract) rather than downloading `latest` again and expecting the same hash.
+The exact PBF checksum, snapshot date, and dated Geofabrik URL in the generated manifest identify the source used. Keep the local PBF and water-polygons archive for repeat builds; source hosts may not retain old extracts or water datasets indefinitely.
 
 ## Source-layer contract
 
@@ -49,9 +51,9 @@ The YAML profile is the executable contract. Every row is a source-layer ID in t
 | `settlements` | Residential/commercial/industrial/retail land-use polygons, merged and generalized within tiles | z7–16 | `class` |
 | `buildings` | Building polygons except `building=no` and church/place-of-worship footprints | z14–16 | `class`, `height` (z15+), `name` (z15+) |
 | `churches` | `building=church/cathedral/chapel` or Christian `amenity=place_of_worship`; point, line, or polygon OSM features | z12–16 | `class=church`, `building`, `religion`, `denomination`, `name`, `ref` |
-| `religious_sites` | Other `amenity=place_of_worship` features, excluding church-classified sites | z12–16 | `class=other_worship_site`, `religion`, `denomination`, `building`, `name` |
-| `boundaries` | `boundary=administrative` lines | z4–16 | `admin_level`, `name` (z5+), `ref` |
-| `place_labels` | City, town, village, hamlet, suburb, neighbourhood, isolated dwelling, locality points | z5–16 | `name`, `name_en` (z10+), `place`, `population` (z8+) |
+| `religious_sites` | Other `amenity=place_of_worship` features, mosque/synagogue/temple/shrine buildings, and wayside shrines/crosses; excludes church-classified sites | z12–16 | `class=other_worship_site`, `religion`, `denomination`, `building`, `name` |
+| `boundaries` | `boundary=administrative` lines for OSM admin levels 2, 4, 6, and 8 | country z4, province z5, municipality z7, local z8–16 | `admin_level`, `name` (z5+), `ref` |
+| `place_labels` | City, town, village, hamlet, suburb, neighbourhood, isolated dwelling, locality points | city z5, town z7, village z9, other places z12–16 | `name`, `name_en` (z10+), `place`, `population` (z8+) |
 | `street_labels` | Named `highway` lines | z13–16 | `name`, `class`, `ref` |
 | `church_labels` | Named church-class OSM elements, converted to centroids and collision-filtered on a 16 px grid | z13–16 | `name`, `building`, `religion`, `denomination` |
 
@@ -93,6 +95,6 @@ Display “© OpenStreetMap contributors” with a link to <https://www.openstre
 
 ## Current evidence and remaining work
 
-- Verified in this repository: fixture-based profile contract, PMTiles/MVT validator, and local range server tests.
-- Not verified: full Netherlands PBF generation, Planetiler `verify`/`check` against the pinned JAR, actual archive layer/sample validation, national runtime/peak resources/tile sizes, and HTTP range requests against the national archive.
-- The current runner has Java 17 while Planetiler v0.12.0 requires Java 25+. The complete build must run on a suitable machine before the national performance and archive acceptance criteria can be reported as complete.
+- Verified in this repository: three fixture-based cartography tests and repository lint. Planetiler v0.12.0's `verify` passed all six profile examples in its pinned container.
+- Not verified: full Netherlands PBF generation, Planetiler `check` on a national artifact, actual archive layer/sample validation, national runtime/peak resources/tile sizes, and HTTP range requests against the national archive.
+- The current runner could not resolve `download.geofabrik.de`, so it could not fetch the national input. The host build wrapper also requires Java 25+ while the host provides Java 17; the pinned v0.12.0 container was available for profile verification only. Run the complete build and range smoke test when the dated source and a suitable build environment are available.

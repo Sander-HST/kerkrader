@@ -183,6 +183,10 @@ async function main() {
   checkJava();
   const osm = path.resolve(options.osm);
   const water = path.resolve(options['water-polygons']);
+  const osmVersion = options['osm-date'].slice(2).replaceAll('-', '');
+  if (path.basename(osm) !== `netherlands-${osmVersion}.osm.pbf`) {
+    fail(`OSM input must use the dated Geofabrik filename netherlands-${osmVersion}.osm.pbf`);
+  }
   const output = path.resolve(options.output ?? path.join(ROOT, '../../data/cartography/netherlands.pmtiles'));
   const heap = options.heap ?? process.env.CARTOGRAPHY_JAVA_HEAP ?? '8g';
   const inputRecords = await Promise.all([
@@ -216,8 +220,8 @@ async function main() {
     profile_sha256: profileHash,
     planetiler: { version: PLANETILER_VERSION, jar_sha256: jarHash },
     osm: {
-      source: 'Geofabrik Netherlands OSM extract',
-      source_url: 'https://download.geofabrik.de/europe/netherlands.html',
+      source: 'Geofabrik Netherlands dated OSM extract',
+      source_url: `https://download.geofabrik.de/europe/netherlands-${osmVersion}.osm.pbf`,
       source_date: options['osm-date'],
       ...inputRecords[0]
     },
