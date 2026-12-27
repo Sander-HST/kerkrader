@@ -7,6 +7,7 @@ export default defineNuxtConfig({
 		"@nuxt/ui",
 		"@nuxtjs/leaflet",
 	],
+	ui: { fonts: false },
 	compatibilityDate: "2025-07-15",
 	devtools: { enabled: true },
 	css: ["~/assets/styles/main.css", "~/assets/styles/main.scss"],
