@@ -3,6 +3,7 @@
 		<button ref="opener" class="church-photo__open" type="button" aria-label="Vergroot de kerkfoto" @click="openViewer">
 			<img
 				:key="imageVersion"
+				ref="previewImage"
 				:src="displaySrc"
 				:alt="alt"
 				:data-version="imageVersion"
@@ -63,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CHURCH_PLACEHOLDER_IMAGE, resolveMediaUrl } from "../game/media";
 
 const props = withDefaults(defineProps<{ mediaKey?: string; alt?: string }>(), {
@@ -78,6 +79,7 @@ const attempt = ref(0);
 const displaySrc = computed(() => status.value === "error" ? CHURCH_PLACEHOLDER_IMAGE : source.value);
 const imageVersion = computed(() => `${source.value}:${attempt.value}:${status.value === "error"}`);
 const opener = ref<HTMLButtonElement | null>(null);
+const previewImage = ref<HTMLImageElement | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
 const viewport = ref<HTMLDivElement | null>(null);
 const viewerImage = ref<HTMLImageElement | null>(null);
@@ -139,8 +141,19 @@ function onClose(): void {
 	void nextTick(() => opener.value?.focus());
 }
 
+function onResize(): void {
+	constrain(offset.value.x, offset.value.y);
+}
+
+onMounted(() => {
+	const image = previewImage.value;
+	if (image?.complete) status.value = image.naturalWidth ? "ready" : "error";
+	window.addEventListener("resize", onResize);
+});
+
 onBeforeUnmount(() => {
 	if (expanded.value) document.body.style.overflow = previousOverflow;
+	window.removeEventListener("resize", onResize);
 });
 
 function constrain(x: number, y: number): void {

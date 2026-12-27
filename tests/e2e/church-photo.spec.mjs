@@ -52,10 +52,16 @@ test("photo viewer preserves the guess and handles failure, navigation and round
 	await expect(opener).toBeFocused();
 	await expect(submit).toBeEnabled();
 
+	await photo.locator("img").evaluate((element) => { window.previousChurchPhoto = element; });
 	await submit.click();
 	await page.getByRole("button", { name: "Volgende kerk" }).click();
 	await expect(photo.getByText("Foto laden…")).toBeVisible();
 	await expect(photo.locator("img")).not.toHaveAttribute("src", firstUrl);
+	await page.evaluate(() => {
+		window.previousChurchPhoto.dispatchEvent(new Event("error"));
+		window.previousChurchPhoto.dispatchEvent(new Event("load"));
+	});
+	await expect(photo.getByText("Foto laden…")).toBeVisible();
 	releaseNext();
 	await expect(photo.getByText("Foto laden…")).toBeHidden();
 	await expect(photo.locator("img")).toHaveAttribute("src", /thumbnail\.webp$/);
@@ -71,8 +77,15 @@ test("viewer remains usable on a reduced-motion mobile viewport", async ({ page 
 	await opener.click();
 	const viewer = page.getByRole("dialog", { name: "Vergrote kerkfoto" });
 	await expect(viewer).toBeVisible();
-	await viewer.getByRole("button", { name: "Foto inzoomen" }).click();
-	await expect(viewer).toContainText("150%");
+	const box = await viewer.getByLabel("Foto verplaatsen").boundingBox();
+	const client = await page.context().newCDPSession(page);
+	await client.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+	const y = box.y + box.height / 2;
+	const x = box.x + box.width / 2;
+	await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x - 40, y, id: 1 }, { x: x + 40, y, id: 2 }] });
+	await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 80, y, id: 1 }, { x: x + 80, y, id: 2 }] });
+	await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	await expect(viewer).not.toContainText("100%");
 	await viewer.getByRole("button", { name: "Sluiten" }).click();
 	await expect(opener).toBeFocused();
 	await expect(page.locator(".game-clue img")).toHaveCSS("animation-name", "none");
