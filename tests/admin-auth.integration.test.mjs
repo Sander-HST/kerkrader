@@ -3,14 +3,35 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
+import {
+	CreateTableCommand,
+	DeleteTableCommand,
+	DynamoDBClient,
+	waitUntilTableExists,
+} from "@aws-sdk/client-dynamodb";
 import { startMockOidcProvider } from "./helpers/mock-oidc-provider.mjs";
 
+const dynamodbEndpoint =
+	process.env.NUXT_DYNAMODB_ENDPOINT || process.env.DYNAMODB_ENDPOINT || "http://127.0.0.1:8000";
+const dynamodbURL = new URL(dynamodbEndpoint);
+if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(dynamodbURL.hostname)) {
+	throw new Error("Admin integration tests only accept a loopback DynamoDB Local endpoint.");
+}
+const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
+const dynamodb = new DynamoDBClient({
+	endpoint: dynamodbEndpoint,
+	region: process.env.NUXT_AWS_REGION || "eu-west-1",
+	credentials: { accessKeyId: "local", secretAccessKey: "local" },
+});
 const env = {
 	...process.env,
 	NUXT_APP_SECRET: "a".repeat(64),
 	NUXT_ADMIN_EMAILS: "admin@example.test",
 	NUXT_OAUTH_GOOGLE_CLIENT_ID: "admin-test-client",
 	NUXT_OAUTH_GOOGLE_CLIENT_SECRET: "test-client-secret",
+	NUXT_DYNAMODB_ENDPOINT: dynamodbEndpoint,
+	NUXT_DYNAMODB_USE_LOCAL: "true",
+	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
 };
 let server;
 let baseURL;
@@ -56,6 +77,13 @@ async function stopNuxt(child) {
 }
 
 before(async () => {
+	await dynamodb.send(new CreateTableCommand({
+		TableName: churchesTable,
+		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+		BillingMode: "PAY_PER_REQUEST",
+	}));
+	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: churchesTable });
 	provider = await startMockOidcProvider({ google: true });
 	const port = await freePort();
 	baseURL = `http://localhost:${port}`;
@@ -81,6 +109,11 @@ before(async () => {
 after(async () => {
 	await stopNuxt(server);
 	await provider?.close();
+	try {
+		await dynamodb.send(new DeleteTableCommand({ TableName: churchesTable }));
+	} finally {
+		dynamodb.destroy();
+	}
 });
 
 test("static admin routes render a public shell without private session data", async () => {
@@ -96,11 +129,13 @@ test("static admin routes render a public shell without private session data", a
 });
 
 test("admin APIs deny anonymous and game-cookie-only requests without caching", async () => {
-	const response = await fetch(`${baseURL}/api/admin/session`, {
-		headers: { cookie: "kerkrader_session=anonymous-game-cookie" },
-	});
-	assert.equal(response.status, 401);
-	assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+	for (const path of ["/api/admin/session", "/api/admin/churches"]) {
+		const response = await fetch(`${baseURL}${path}`, {
+			headers: { cookie: "kerkrader_session=anonymous-game-cookie" },
+		});
+		assert.equal(response.status, 401);
+		assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+	}
 	assert.equal(
 		(await fetch(`${baseURL}/api/auth/logout`, { method: "POST" })).status,
 		401,
@@ -164,6 +199,97 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.ok(session.csrfToken);
 	assert.ok(session.expiresAt > Date.now());
 	assert.ok(!JSON.stringify(session).includes("test-access-token"));
+
+	const catalogURL = `${baseURL}/api/admin/churches`;
+	const draft = {
+		name: "Integration Church",
+		place: "Testplaats",
+		country: "Nederland",
+		address: "",
+		coordinates: { lat: 52, lng: 5 },
+		clue: "Een integratieclue.",
+		historicalDescription: "Een integratiebeschrijving.",
+		difficulty: 2,
+		tags: ["integration"],
+		status: "draft",
+	};
+	const missingCsrf = await fetch(catalogURL, {
+		method: "POST",
+		headers: { cookie: adminCookie, origin: baseURL, "content-type": "application/json" },
+		body: JSON.stringify(draft),
+	});
+	assert.equal(missingCsrf.status, 403);
+	const createdResponse = await fetch(catalogURL, {
+		method: "POST",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(draft),
+	});
+	assert.equal(createdResponse.status, 201, output);
+	const created = await createdResponse.json();
+	assert.match(created.id, /^[0-9a-f-]{36}$/);
+	assert.equal(created.enabled, false);
+	assert.equal(created.status, "draft");
+
+	const filtered = await fetch(`${catalogURL}?search=Integration+Church&status=draft`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(filtered.status, 200);
+	const list = await filtered.json();
+	assert.equal(list.total, 1);
+	assert.equal(list.items[0].id, created.id);
+
+	const churchURL = `${catalogURL}/${created.id}`;
+	const read = await fetch(churchURL, { headers: { cookie: adminCookie } });
+	assert.equal(read.status, 200);
+	assert.equal((await read.json()).name, draft.name);
+	const updatePayload = { ...draft, name: "Updated Integration Church", version: created.version };
+	const updatedResponse = await fetch(churchURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(updatePayload),
+	});
+	assert.equal(updatedResponse.status, 200);
+	const updated = await updatedResponse.json();
+	assert.equal(updated.name, updatePayload.name);
+	assert.equal(updated.version, created.version + 1);
+
+	const staleUpdate = await fetch(churchURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(updatePayload),
+	});
+	assert.equal(staleUpdate.status, 409);
+
+	const archivedResponse = await fetch(churchURL, {
+		method: "PATCH",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ status: "archived", version: updated.version }),
+	});
+	assert.equal(archivedResponse.status, 200);
+	const archived = await archivedResponse.json();
+	assert.equal(archived.status, "archived");
+	assert.equal(archived.enabled, false);
+	assert.equal((await fetch(churchURL, { headers: { cookie: adminCookie } })).status, 200);
 
 	const crossOriginLogout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",
