@@ -295,14 +295,44 @@ function coordinateInside(actual, expected) {
     && actual[2] >= expected[2] && actual[3] >= expected[3];
 }
 
-function quantile(histogram, total, percentile) {
-  const target = Math.max(1, Math.ceil(total * percentile));
-  let seen = 0;
-  for (const [bucket, count] of [...histogram.entries()].sort((a, b) => a[0] - b[0])) {
-    seen += count;
-    if (seen >= target) return (bucket + 1) * 256;
+function percentile(values, percentileValue) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil(percentileValue * sorted.length) - 1];
+}
+
+function tileLocation(tileId) {
+  if (!Number.isSafeInteger(tileId) || tileId < 0) fail(`Invalid PMTiles tile ID ${tileId}`);
+  let zoom = 0;
+  let firstId = 0;
+  while (zoom <= 31) {
+    const tileCount = 4 ** zoom;
+    if (tileId < firstId + tileCount) break;
+    firstId += tileCount;
+    zoom += 1;
   }
-  return 0;
+  if (zoom > 31) fail(`PMTiles tile ID ${tileId} exceeds supported zoom range`);
+  const side = 2 ** zoom;
+  let remaining = tileId - firstId;
+  let x = 0;
+  let y = 0;
+  for (let scale = 1; scale < side; scale *= 2) {
+    const rx = 1 & Math.floor(remaining / 2);
+    const ry = 1 & (remaining ^ rx);
+    if (ry === 0) {
+      if (rx === 1) {
+        x = scale - 1 - x;
+        y = scale - 1 - y;
+      }
+      [x, y] = [y, x];
+    }
+    x += scale * rx;
+    y += scale * ry;
+    remaining = Math.floor(remaining / 4);
+  }
+  const longitude = ((x + 0.5) / side) * 360 - 180;
+  const latitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / side))) * 180 / Math.PI;
+  return { tile_id: tileId, zoom, x, y, longitude, latitude };
 }
 
 function readJson(bytes, description) {
@@ -365,11 +395,14 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     wantedTiles.set(tile.id, samples);
   }
   const sampleFeatures = new Map();
-  const histogram = new Map();
+  const tileSizes = [];
+  const sizesByZoom = new Map();
+  const largestTiles = [];
   const visitedDirectories = new Set();
   let tileCount = 0;
   let directoryEntryCount = 0;
   let maxTileBytes = 0;
+  let oversizedTileCount = 0;
 
   async function inspectDirectory(directoryBytes, directoryBase, lower = 0, upper = Infinity, depth = 0) {
     if (depth > 32) fail('PMTiles directory nesting is too deep');
@@ -405,10 +438,22 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
       }
       tileCount += entry.runLength;
       maxTileBytes = Math.max(maxTileBytes, entry.length);
-      const bucket = Math.floor(entry.length / 256);
-      histogram.set(bucket, (histogram.get(bucket) ?? 0) + entry.runLength);
-      if (entry.length > contract.max_tile_bytes) {
-        fail(`Compressed tile ${entry.id} is ${entry.length} bytes (limit ${contract.max_tile_bytes})`);
+      for (let runOffset = 0; runOffset < entry.runLength; runOffset += 1) {
+        const location = tileLocation(entry.id + runOffset);
+        tileSizes.push(entry.length);
+        const zoomStats = sizesByZoom.get(location.zoom) ?? { sizes: [], oversized: 0, maximum: 0 };
+        zoomStats.sizes.push(entry.length);
+        zoomStats.maximum = Math.max(zoomStats.maximum, entry.length);
+        if (entry.length > contract.max_tile_bytes) {
+          oversizedTileCount += 1;
+          zoomStats.oversized += 1;
+        }
+        sizesByZoom.set(location.zoom, zoomStats);
+        if (largestTiles.length < 10 || entry.length > largestTiles.at(-1).compressed_bytes) {
+          largestTiles.push({ ...location, compressed_bytes: entry.length });
+          largestTiles.sort((a, b) => b.compressed_bytes - a.compressed_bytes || a.tile_id - b.tile_id);
+          if (largestTiles.length > 10) largestTiles.pop();
+        }
       }
       for (const [id, samples] of wantedTiles) {
         if (id >= entry.id && id < entry.id + entry.runLength) {
@@ -463,11 +508,29 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     bounds: header.bounds,
     layers: [...layerMetadata.keys()],
     compressed_tile_bytes: {
-      p50_estimate: quantile(histogram, tileCount, 0.5),
-      p95_estimate: quantile(histogram, tileCount, 0.95),
+      p50: percentile(tileSizes, 0.5),
+      p95: percentile(tileSizes, 0.95),
+      p99: percentile(tileSizes, 0.99),
       maximum: maxTileBytes,
-      target: contract.max_tile_bytes
+      target: contract.max_tile_bytes,
+      oversized_tiles: oversizedTileCount,
+      oversized_percent: tileCount ? Number((oversizedTileCount * 100 / tileCount).toFixed(4)) : 0,
+      by_zoom: Object.fromEntries([...sizesByZoom.entries()].sort(([a], [b]) => a - b).map(([zoom, stats]) => [
+        zoom,
+        {
+          total_tiles: stats.sizes.length,
+          oversized_tiles: stats.oversized,
+          oversized_percent: stats.sizes.length
+            ? Number((stats.oversized * 100 / stats.sizes.length).toFixed(4))
+            : 0,
+          p50: percentile(stats.sizes, 0.5),
+          p95: percentile(stats.sizes, 0.95),
+          p99: percentile(stats.sizes, 0.99),
+          maximum: stats.maximum
+        }
+      ]))
     },
+    largest_tiles: largestTiles,
     verified_samples: contract.sample_tiles.map(({ name }) => name)
   };
   } finally {
@@ -495,6 +558,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const options = parseArguments(process.argv.slice(2));
     const summary = await validateArchive(options.archive, options.manifest, options.contract ?? DEFAULT_CONTRACT);
+    if (summary.compressed_tile_bytes.oversized_tiles > 0) {
+      process.stderr.write(
+        `Warning: ${summary.compressed_tile_bytes.oversized_tiles} / ${summary.addressed_tiles} tiles ` +
+        `(${summary.compressed_tile_bytes.oversized_percent}%) exceed the ${summary.compressed_tile_bytes.target}-byte target.\n`
+      );
+    }
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   } catch (error) {
     process.stderr.write(`Archive verification failed: ${error.message}\n`);

@@ -202,6 +202,37 @@ test('tile ID matches the published PMTiles v3 example', () => {
   assert.equal(tileForCoordinate({ lon, lat, zoom: z }).id, 19078479);
 });
 
+test('reports oversized tile metrics and locations without aborting validation', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-tile-metrics-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  const contract = { ...CONTRACT, max_tile_bytes: 1 };
+  const contractPath = path.join(directory, 'contract.json');
+  await writeFile(contractPath, JSON.stringify(contract));
+
+  const result = await validateArchive(fixture.archivePath, fixture.manifestPath, contractPath);
+  const metrics = result.compressed_tile_bytes;
+  assert.ok(metrics.oversized_tiles > 0);
+  assert.equal(metrics.oversized_tiles, result.addressed_tiles);
+  assert.equal(metrics.oversized_percent, 100);
+  assert.ok(metrics.p50 > 1);
+  assert.ok(metrics.p95 >= metrics.p50);
+  assert.ok(metrics.p99 >= metrics.p95);
+  assert.equal(metrics.maximum, result.largest_tiles[0].compressed_bytes);
+  assert.ok(Object.values(metrics.by_zoom).some((zoom) => zoom.oversized_tiles > 0));
+  assert.ok(result.largest_tiles.length > 0);
+  for (const tile of result.largest_tiles) {
+    assert.ok(Number.isInteger(tile.zoom));
+    assert.ok(tile.longitude >= -180 && tile.longitude <= 180);
+    assert.ok(tile.latitude >= -85.05112878 && tile.latitude <= 85.05112878);
+    assert.deepEqual(tileForCoordinate({
+      lon: tile.longitude,
+      lat: tile.latitude,
+      zoom: tile.zoom
+    }), { z: tile.zoom, x: tile.x, y: tile.y, id: tile.tile_id });
+  }
+});
+
 test('PowerShell bounds use invariant decimal separators', async (t) => {
   const available = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
   if (available.error?.code === 'ENOENT') return t.skip('PowerShell is not installed');
