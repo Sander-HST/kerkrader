@@ -66,7 +66,15 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Dependencies:** none for application implementation. Production runtime configuration remains an infrastructure-owner follow-up.
 - **Status:** A1 application foundation is implemented and locally tested. Production Google credentials, allowlist, app secret, and Lambda runtime configuration are not provisioned or deployment-verified.
 
-## 9. Netherlands vector tile foundation
+## 9. Admin church management
+
+- **Objective:** let the administrator manage reusable church catalog records and legally sourced photos without directly editing DynamoDB or MinIO.
+- **Deliverables:** authorized CRUD/search/filter/archive APIs; a Dutch responsive catalog UI with map and manual coordinates; draft/available/archived states; multiple sanitized, attributed WebP photos with primary selection and ordering; stable legacy seed compatibility; protection for active game snapshots.
+- **Acceptance criteria:** mutations require server authorization and CSRF; new available records have valid coordinates and credited primary images; uploads are bounded and re-encoded before private-bucket storage; public gameplay retains its safe projections and archived records remain in existing games.
+- **Dependencies:** A1 is merged. Daily challenge publication/scheduling, usage analytics, and production S3/CloudFront permission changes remain outside this milestone.
+- **Status:** A2 application stages are implemented and covered by local DynamoDB/MinIO integration tests. Production Lambda S3 permissions and CloudFront header forwarding remain infrastructure-owner prerequisites; no production deployment is verified.
+
+## 10. Netherlands vector tile foundation
 
 - **Objective:** establish a repeatable nationwide OSM vector-tile build and publish its source-layer contract for downstream cartography work.
 - **Deliverables:** pinned Planetiler profile, Netherlands PMTiles build and manifest, archive/sample validation, range-access smoke test, and ODbL/attribution guidance.

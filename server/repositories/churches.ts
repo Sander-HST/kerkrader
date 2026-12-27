@@ -1,4 +1,5 @@
 import { GetCommand, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { createError } from "h3";
 import type { H3Event } from "h3";
 import type { ChurchMediaObjectKey, Coordinates } from "../../app/game/models";
 import { dynamoDbDocumentClient } from "../utils/dynamodb";
@@ -19,6 +20,36 @@ export type Church = {
 	enabled: boolean;
 	media?: ChurchMedia;
 	[key: string]: unknown;
+};
+
+export type ChurchStatus = "draft" | "available" | "archived";
+
+export type ChurchPhotoMetadata = {
+	id: string;
+	originalKey: `media/churches/${string}/original.webp`;
+	thumbnailKey: `media/churches/${string}/thumbnail.webp`;
+	source: string;
+	creator: string;
+	license: string;
+	attribution: string;
+	description: string;
+};
+
+export type ChurchManagementRecord = {
+	status: ChurchStatus;
+	place: string;
+	country: string;
+	address: string;
+	difficulty: number | null;
+	tags: string[];
+	photos: ChurchPhotoMetadata[];
+	primaryPhotoId: string | null;
+	version: number;
+	legacy?: boolean;
+};
+
+export type ManagedChurch = Church & {
+	management: ChurchManagementRecord;
 };
 
 export async function getActiveChurches(event: H3Event): Promise<Church[]> {
@@ -60,4 +91,54 @@ export async function saveChurch(church: Church, event: H3Event) {
 			Item: church,
 		}),
 	);
+}
+
+export async function listChurches(event: H3Event): Promise<Church[]> {
+	const { dynamodbChurchesTable } = useRuntimeConfig(event);
+	const churches: Church[] = [];
+	let lastKey: Record<string, unknown> | undefined;
+	do {
+		const result = await dynamoDbDocumentClient.send(new ScanCommand({
+			TableName: dynamodbChurchesTable,
+			ExclusiveStartKey: lastKey,
+			ConsistentRead: true,
+		}));
+		churches.push(...(result.Items as Church[] ?? []));
+		lastKey = result.LastEvaluatedKey;
+	} while (lastKey);
+	return churches;
+}
+
+export async function createChurch(church: ManagedChurch, event: H3Event): Promise<void> {
+	const { dynamodbChurchesTable } = useRuntimeConfig(event);
+	try {
+		await dynamoDbDocumentClient.send(new PutCommand({
+			TableName: dynamodbChurchesTable,
+			Item: church,
+			ConditionExpression: "attribute_not_exists(id)",
+		}));
+	} catch (error) {
+		if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+			throw createError({ statusCode: 409, statusMessage: "Church ID already exists." });
+		}
+		throw error;
+	}
+}
+
+export async function updateChurch(church: ManagedChurch, expectedVersion: number, event: H3Event): Promise<void> {
+	const { dynamodbChurchesTable } = useRuntimeConfig(event);
+	try {
+		await dynamoDbDocumentClient.send(new PutCommand({
+			TableName: dynamodbChurchesTable,
+			Item: church,
+			ConditionExpression: "attribute_exists(id) AND (attribute_not_exists(#management.#version) OR #management.#version = :version)",
+			ExpressionAttributeNames: { "#management": "management", "#version": "version" },
+			ExpressionAttributeValues: { ":version": expectedVersion },
+		}));
+	} catch (error) {
+		if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+			throw createError({ statusCode: 409, statusMessage: "Church changed; refresh and try again." });
+		}
+		throw error;
+	}
 }

@@ -191,3 +191,78 @@ test("expired and nonexistent sessions are rejected and can be restarted", async
 	assert.equal(restarted.response.status, 200);
 	assert.equal(restarted.data.state, "guessing");
 });
+
+test("active game rounds retain their church snapshot after catalog edits and archival", async () => {
+	const started = await request("/api/game/start", { method: "POST" });
+	const cookie = started.response.headers.get("set-cookie").split(";")[0];
+	const gameId = cookie.split("=")[1];
+	const storedGame = await db.send(new ScanCommand({ TableName: sessionsTable }));
+	const sessionGame = storedGame.Items.find((item) => item.id === gameId);
+	assert.ok(sessionGame?.churchSnapshot?.length);
+	assert.deepEqual(Object.keys(sessionGame.churchSnapshot[0]).sort(), [
+		"clue",
+		"coordinates",
+		"historicalDescription",
+		"id",
+		"location",
+		"mediaKey",
+		"name",
+	]);
+	assert.equal("management" in sessionGame.churchSnapshot[0], false);
+	const church = churches.find((item) => item.id === sessionGame.churchIds[0]);
+	assert.ok(church);
+
+	try {
+		await db.send(new UpdateCommand({
+			TableName: sessionsTable,
+			Key: { id: gameId },
+			UpdateExpression: "REMOVE churchSnapshot",
+		}));
+		const migrated = await request("/api/game", { cookie });
+		assert.equal(migrated.data.prompt.clue, church.clue);
+
+		await db.send(new UpdateCommand({
+			TableName: churchesTable,
+			Key: { id: church.id },
+			UpdateExpression: "SET #name = :name, #location = :location, coordinates = :coordinates, clue = :clue, historicalDescription = :description, enabled = :enabled",
+			ExpressionAttributeNames: { "#name": "name", "#location": "location" },
+			ExpressionAttributeValues: {
+				":name": "Edited church",
+				":location": "Edited place",
+				":coordinates": { lat: 0, lng: 0 },
+				":clue": "Edited clue",
+				":description": "Edited history",
+				":enabled": false,
+			},
+		}));
+
+		const active = await request("/api/game", { cookie });
+		assert.equal(active.data.prompt.clue, church.clue);
+		assert.equal(active.data.prompt.mediaKey, church.mediaKey);
+		const revealed = await request("/api/game/guess", {
+			cookie,
+			method: "POST",
+			body: { roundIndex: 0, coordinates: church.coordinates },
+		});
+		assert.equal(revealed.response.status, 200);
+		assert.equal(revealed.data.rounds[0].result.churchName, church.name);
+		assert.equal(revealed.data.rounds[0].result.location, church.location);
+		assert.deepEqual(revealed.data.rounds[0].result.correctCoordinates, church.coordinates);
+		assert.equal(revealed.data.rounds[0].result.historicalDescription, church.historicalDescription);
+	} finally {
+		await db.send(new UpdateCommand({
+			TableName: churchesTable,
+			Key: { id: church.id },
+			UpdateExpression: "SET #name = :name, #location = :location, coordinates = :coordinates, clue = :clue, historicalDescription = :description, enabled = :enabled",
+			ExpressionAttributeNames: { "#name": "name", "#location": "location" },
+			ExpressionAttributeValues: {
+				":name": church.name,
+				":location": church.location,
+				":coordinates": church.coordinates,
+				":clue": church.clue,
+				":description": church.historicalDescription,
+				":enabled": church.enabled,
+			},
+		}));
+	}
+});
