@@ -40,6 +40,17 @@ export async function currentGame(event: H3Event): Promise<StoredGame> {
 		clearGameCookie(event);
 		throw createError({ statusCode: 410, statusMessage: "Session expired." });
 	}
+	if (!game.churchSnapshot) {
+		const snapshot = await Promise.all(
+			game.churchIds.map((churchId) => getChurchById(churchId, event)),
+		);
+		if (snapshot.some((church) => !church)) {
+			throw createError({ statusCode: 503, statusMessage: "Church unavailable." });
+		}
+		game.churchSnapshot = snapshot as Church[];
+		await updateGame(game, event);
+		game.version++;
+	}
 	return game;
 }
 
@@ -59,7 +70,7 @@ export async function startGame(event: H3Event): Promise<GameSession> {
 	const game: StoredGame = {
 		id: randomBytes(32).toString("hex"), version: 0,
 		expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
-		churchIds: churches.map((church) => church.id), session,
+		churchIds: churches.map((church) => church.id), churchSnapshot: churches, session,
 	};
 	await createGame(game, event);
 	setCookie(event, COOKIE, game.id, cookieOptions(event));
@@ -69,7 +80,9 @@ export async function startGame(event: H3Event): Promise<GameSession> {
 export async function currentPrompt(game: StoredGame, event: H3Event): Promise<ChurchPrompt | null> {
 	if (game.session.state === "completed") return null;
 	const id = game.churchIds[game.session.roundIndex];
-	const church = id ? await getChurchById(id, event) : undefined;
+	const church = id
+		? game.churchSnapshot?.find((item) => item.id === id) ?? await getChurchById(id, event)
+		: undefined;
 	if (!church) throw createError({ statusCode: 503, statusMessage: "Church unavailable." });
 	return prompt(church, game.session.roundIndex);
 }
@@ -93,7 +106,9 @@ export async function submitGuess(event: H3Event, body: unknown): Promise<GameSe
 		throw createError({ statusCode: 400, statusMessage: "Invalid coordinates." });
 	}
 	const id = game.churchIds[game.session.roundIndex];
-	const church = id ? await getChurchById(id, event) : undefined;
+	const church = id
+		? game.churchSnapshot?.find((item) => item.id === id) ?? await getChurchById(id, event)
+		: undefined;
 	if (!church) throw createError({ statusCode: 503, statusMessage: "Church unavailable." });
 	const distanceKm = distanceInKm(coordinates, church.coordinates);
 	const score = scoreForDistance(distanceKm);
