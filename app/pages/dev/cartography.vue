@@ -31,7 +31,10 @@ function applyHints() {
 }
 
 function retry() {
-	if (!map || !archiveUrl) return;
+	if (!map || !archiveUrl) {
+		window.location.reload();
+		return;
+	}
 	error.value = "";
 	map.setStyle(createAtlasStyle(archiveUrl));
 }
@@ -99,7 +102,7 @@ onBeforeUnmount(() => {
 			<p>Stijl: Historische atlas · Zoom: {{ zoom.toFixed(1) }}</p>
 		</div>
 		<div v-if="error" class="error" role="alert">
-			{{ error }} <button v-if="map" type="button" @click="retry">Opnieuw proberen</button>
+			{{ error }} <button type="button" @click="retry">Opnieuw proberen</button>
 		</div>
 		<div ref="container" class="map" aria-label="Experimentele historische kaart" />
 		<p class="attribution">Kaartgegevens © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bijdragers</a> · Lettertypen: Noto Serif (SIL Open Font License)</p>
