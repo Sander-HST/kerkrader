@@ -11,6 +11,19 @@ export default defineNuxtConfig({
 	devtools: { enabled: true },
 	css: ["~/assets/styles/main.css", "~/assets/styles/main.scss"],
 	runtimeConfig: {
+		appSecret: process.env.NUXT_APP_SECRET || "",
+		appURL:
+			process.env.NUXT_APP_URL ||
+			(process.env.NODE_ENV === "production"
+				? "https://kerkrader.nl"
+				: "http://localhost:3000"),
+		adminEmails: process.env.NUXT_ADMIN_EMAILS || "",
+		oauth: {
+			google: {
+				clientId: process.env.NUXT_OAUTH_GOOGLE_CLIENT_ID || "",
+				clientSecret: process.env.NUXT_OAUTH_GOOGLE_CLIENT_SECRET || "",
+			},
+		},
 		awsRegion:
 			process.env.NUXT_AWS_REGION || process.env.AWS_REGION || "eu-west-1",
 		dynamodbEndpoint:
@@ -40,7 +53,7 @@ export default defineNuxtConfig({
 			dir: process.env.NITRO_OUTPUT_DIR || ".output",
 		},
 		prerender: {
-			routes: ["/", "/raad", "/resultaat"],
+			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen"],
 		},
 	},
 });

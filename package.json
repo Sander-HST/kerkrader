@@ -14,8 +14,9 @@
     "typecheck": "nuxt typecheck",
     "db:init": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/init-dynamodb.mjs",
     "db:seed": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/seed-dynamodb.mjs",
-    "test": "npm run test:game && npm run test:db",
+    "test": "npm run test:game && npm run test:admin && npm run test:db",
     "test:game": "node --experimental-strip-types --test tests/game.test.mjs",
+    "test:admin": "node --experimental-strip-types --test tests/admin-auth.test.mjs tests/admin-auth.integration.test.mjs",
     "test:db": "node --env-file-if-exists=.env.example --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs",
     "test:e2e": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/run-e2e.mjs"
   },
@@ -46,6 +47,7 @@
     "@tiptap/vue-3": "^3.35.2",
     "eslint": "^10.16.0",
     "nuxt": "^4.7.1",
+    "openid-client": "^6.9.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vue": "^3.5.46",
