@@ -271,6 +271,28 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
+    sid = "ManageMapBucketConfiguration"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketCors",
+      "s3:DeleteBucketEncryption",
+      "s3:DeleteBucketOwnershipControls",
+      "s3:DeleteBucketPolicy",
+      "s3:DeleteBucketPublicAccessBlock",
+      "s3:GetBucket*",
+      "s3:GetEncryptionConfiguration",
+      "s3:GetLifecycleConfiguration",
+      "s3:ListBucket",
+      "s3:PutBucket*",
+      "s3:PutEncryptionConfiguration",
+      "s3:PutBucketVersioning",
+      "s3:TagResource",
+      "s3:UntagResource",
+    ]
+    resources = [aws_s3_bucket.maps.arn]
+  }
+
+  statement {
     sid       = "AccessTerraformState"
     actions   = ["s3:GetBucketLocation", "s3:ListBucket"]
     resources = ["arn:aws:s3:::${var.terraform_state_bucket}"]
@@ -352,4 +374,50 @@ resource "aws_iam_role_policy" "github_deploy" {
   name   = "${local.name_prefix}-github-deploy"
   role   = aws_iam_role.github_deploy.id
   policy = data.aws_iam_policy_document.github_deploy.json
+}
+
+data "aws_iam_policy_document" "github_map_publisher_assume_role" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [var.github_map_publisher_oidc_subject]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_map_publisher" {
+  name               = "${local.name_prefix}-github-map-publisher"
+  assume_role_policy = data.aws_iam_policy_document.github_map_publisher_assume_role.json
+}
+
+data "aws_iam_policy_document" "github_map_publisher" {
+  statement {
+    sid     = "PublishVersionedMapsAndActivePointer"
+    actions = ["s3:GetObject", "s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.maps.arn}/maps/tiles/*",
+      "${aws_s3_bucket.maps.arn}/maps/manifests/*",
+      "${aws_s3_bucket.maps.arn}/maps/active.json",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "github_map_publisher" {
+  name   = "${local.name_prefix}-github-map-publisher"
+  role   = aws_iam_role.github_map_publisher.id
+  policy = data.aws_iam_policy_document.github_map_publisher.json
 }

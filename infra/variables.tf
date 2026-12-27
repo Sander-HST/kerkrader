@@ -105,6 +105,12 @@ variable "github_oidc_subject" {
   default     = "repo:Sander-HST@244898903/kerkrader@1486887807:environment:production"
 }
 
+variable "github_map_publisher_oidc_subject" {
+  description = "Complete immutable repository/environment OIDC subject for map publishing."
+  type        = string
+  default     = "repo:Sander-HST@244898903/kerkrader@1486887807:environment:map-publishing"
+}
+
 variable "terraform_state_bucket" {
   description = "Name of the separately bootstrapped S3 bucket that stores Terraform state."
   type        = string

@@ -167,6 +167,56 @@ curl -sS -D - -o /dev/null -H 'Range: bytes=0-126' \
 
 The response should be `206 Partial Content` with `Accept-Ranges: bytes` and `Content-Range: bytes 0-126/<archive-size>`. The server supports single byte ranges and CORS for local client testing; do not expose it as an internet-facing service. This proves range handling only when run against the actual generated archive. The automated test uses a synthetic PMTiles fixture, not a national archive.
 
+## Manual generation, publication, and rollback
+
+`.github/workflows/publish-maps.yml` is a manually dispatched, independent map release path. Choose a dated OSM extract (`osm_date`) and a unique immutable version such as `nl-20261227` or `nl-20261227-profile2`. The version prefix must match the OSM snapshot date. Leave `publish` false for generation/validation only: that job has read-only repository permissions, downloads public inputs, computes and records their SHA-256 checksums, runs Planetiler and the archive/schema/coverage validator, checks local byte-range access, then retains the archive and build manifest as a one-day Actions artifact. It does not request AWS credentials or an OIDC token.
+
+Publishing is a separate job and only runs when `publish` is explicitly true. Configure the GitHub `map-publishing` environment with required human reviewers, restrict its deployment branches to protected `main`/release branches, and set these environment variables after the authorized Terraform apply:
+
+- `AWS_REGION` (normally `eu-west-1`)
+- `AWS_MAP_PUBLISH_ROLE_ARN` (Terraform output `github_map_publisher_role_arn`)
+- `MAP_BUCKET_NAME` (Terraform output `maps_bucket_name`)
+- `MAP_PUBLIC_BASE_URL` (normally `https://kerkrader.nl`)
+
+The map publisher's OIDC trust is restricted to the exact `map-publishing` environment subject, and its S3 object permissions are limited to `maps/tiles/*`, `maps/manifests/*`, and `maps/active.json`. It has no delete permission. Versioned keys are uploaded with an S3 conditional create, full-object SHA-256 verification, and immutable cache metadata. The job rejects existing version keys, confirms remote object size/checksum/content type and lack of content encoding, and verifies a CloudFront `206` range response and `HEAD` headers before it writes `maps/active.json`. Publishing runs serialize; the one-day artifact is temporary handoff only, not a map backup.
+
+The private map bucket is a separate CloudFront OAC origin, independent of the static frontend and church-media buckets:
+
+| Key | Purpose | Cache policy |
+| --- | --- | --- |
+| `/maps/tiles/nl-<version>.pmtiles` | Immutable archive | 1 year, immutable |
+| `/maps/manifests/nl-<version>.json` | Immutable versioned schema/provenance/validation manifest | 1 year, immutable |
+| `/maps/active.json` | Small active-version pointer | 60 seconds; maximum 5 minutes |
+
+Both manifest schemas currently use `schema_version: 1`; the embedded `tile_schema.version` is the cartography contract version (currently `1.0.0`). Consumers must reject unknown manifest schema versions and only use a tile schema whose layer/zoom contract they support. Additive fields can be introduced without changing the schema version; incompatible pointer or version-manifest shape changes require a schema bump and consumer update. The active pointer contains the version, manifest path, archive path, SHA-256, and size. Do not put mutable active state on a long-cache URL.
+
+CloudFront routes `GET`, `HEAD`, and `OPTIONS` under `/maps/` to the private map origin over HTTPS only, with compression disabled and no HTTP redirect. S3 CORS is restricted to the configured site origin, allows non-credentialed `GET`/`HEAD` range reads, and exposes byte-range headers; ordinary same-origin application reads do not depend on CORS. The publication check compares the CDN's first 127 bytes with the local verified archive. Use the same check against an authorized staging origin before production publication; the workflow's production CDN check runs only after a human approves the protected environment. It does not deploy or apply Terraform.
+
+Rollback is available through the same dispatch form: leave `osm_date`, `version`, and `publish` empty/false and set `rollback_version` to a previously published compatible version. The approved rollback job downloads that version's manifest and archive, verifies its S3 SHA-256 and size, reruns the full archive/schema/coverage validation, checks CDN byte-range access, then writes a new version of `maps/active.json`. Bucket versioning also retains prior pointer versions. Never overwrite or delete a versioned archive; do not enable automatic cleanup by default. Keep earlier working versions until an operator has validated the new release and explicitly approved retention cleanup. Cleanup is a separate administrator operation: first confirm the object is neither active nor within the agreed rollback-retention window, then delete exact object versions (including noncurrent versions) rather than using `aws s3 rm`, which only creates a delete marker in a versioned bucket. The publisher role deliberately has no delete permission.
+
+### Runner and cost model
+
+The only national-run measurements currently available are user-reported: 3m43s elapsed, 20m38s aggregate CPU, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. Peak RAM/disk and tile-size distribution have not been independently measured. The workflow therefore uses an organization-configured GitHub-hosted [`ubuntu-latest-8-cores` larger runner](https://docs.github.com/actions/reference/runners/larger-runners) (32 GB RAM, 300 GB disk) with an 8 GB Java heap: it accommodates the reported 5.5-core run and leaves room above the unmeasured temporary-disk footprint. The larger-runner label requires a GitHub Team/Enterprise organization that has enabled and granted the repository access to that runner; configure it before dispatch. If the measured peak disk or RAM changes, revisit runner sizing.
+
+At the published [Linux 8-core larger-runner rate](https://docs.github.com/billing/reference/actions-runner-pricing) checked 2026-12-27 ($0.022/minute), the reported 3m43s generation step rounds to four billable minutes, about $0.088 for that step alone. The total generation job also includes setup, two source downloads, validation, and artifact upload; its actual billable duration is not yet measured. Publishing and rollback use separate standard Linux jobs and are billed according to the repository's plan/runner rates. An occasional manual run has no idle-runner charge. The existing 1.9 GB archive costs approximately `1.9 × the eu-west-1 S3 Standard $/GB-month rate` for each retained version; manifests are negligible by comparison. S3 request charges include archive/manifest writes and verification reads. CloudFront transfer/request costs depend on actual visitor range-request volume and cache hits, which are not yet measured; the single 127-byte smoke range is negligible. Review current [AWS S3](https://aws.amazon.com/s3/pricing/) and GitHub prices before budgeting; these are usage formulas, not a quote or spending cap.
+
+Production/staging smoke-check command (run only against an authorized origin and a locally retained archive):
+
+```powershell
+node tools/cartography/verify-range.mjs `
+  --url https://kerkrader.nl/maps/tiles/nl-YYYYMMDD.pmtiles `
+  --archive data/cartography/nl-YYYYMMDD.pmtiles
+```
+
+Inspect the active pointer and its referenced version manifest without fetching the archive:
+
+```powershell
+curl.exe -fsS https://kerkrader.nl/maps/active.json
+curl.exe -fsS https://kerkrader.nl/maps/manifests/nl-YYYYMMDD.json
+```
+
+The workflow downloads dated Geofabrik OSM PBFs and the current OSM water-polygons file, and records the source dates, URLs and computed checksums in the build/version manifests. The workflow does not claim that a manually supplied date proves upstream authenticity; only the dated OSM URL is fixed by the workflow. Preserve these manifests with the map release for provenance. No PMTiles or source data is committed to Git or included in frontend artifacts.
+
 ## Attribution and ODbL
 
 Display “© OpenStreetMap contributors” with a link to <https://www.openstreetmap.org/copyright> whenever the archive is presented. Both the Geofabrik extract and OSM-derived water polygons originate from OpenStreetMap; retain their source dates, checksums, and source URLs when known in the build manifest. OSM data is available under the Open Database License (ODbL) 1.0: <https://opendatacommons.org/licenses/odbl/1-0/>. Distribution of an adapted database may trigger ODbL share-alike obligations; comply with the license's attribution and notice requirements and obtain legal review for the final publication model. The public map layers are display choices, not a security boundary.

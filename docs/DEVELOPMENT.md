@@ -142,6 +142,14 @@ terraform -chdir=infra validate
 
 The checked-in `infra/.terraform.lock.hcl` pins provider selections for local validation and CI. Update it deliberately when changing providers.
 
+The isolated cartography workflow has focused offline tests for archive validation, local byte-range retrieval, manifest preparation/rollback, and deployment boundaries:
+
+```powershell
+node --test tests/cartography.test.mjs tests/map-publishing.test.mjs
+```
+
+The manual workflow itself is documented in [Cartography](CARTOGRAPHY.md). Generation-only dispatches do not receive AWS credentials; production publishing and rollback require an authorized, reviewer-protected GitHub environment.
+
 The CI workflow runs these application checks, DynamoDB Local integration, deployment builds, and Terraform validation. The production workflow has explicit stable release version selection and separate AWS authorization and deployment steps. See [Deployment](DEPLOYMENT.md) for the first authorized bootstrap and release procedure; do not invoke it or apply infrastructure without explicit approval.
 
 ## Troubleshooting
