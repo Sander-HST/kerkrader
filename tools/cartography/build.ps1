@@ -153,6 +153,7 @@ try {
       "--maxzoom=$($contract.maxzoom)",
       '--tile_warning_size_mb=0.5',
       '--tmpdir=/data/tmp',
+      '--offline',
       '--force'
     ))
   $stopwatch.Stop()

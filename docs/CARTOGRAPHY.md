@@ -39,9 +39,21 @@ $WaterDate = (Get-Date).ToString('yyyy-MM-dd')
   -JavaHeap 8g
 ```
 
-For an already downloaded PBF at another path, use that exact path in `-OsmPbfPath`; `-OsmDate` is the snapshot date you know for that file, and `-OsmSourceUrl` is optional (supply it if known). Keep the source files and generated manifest so the recorded hashes identify the exact inputs used. You may set `-OutputPath` to a different `.pmtiles` file; outputs inside the repository are restricted to `data/cartography/`, which is Git-ignored.
+For an already downloaded PBF at another path, use that exact path in `-OsmPbfPath`; `-OsmDate` is the snapshot date you know for that file, and `-OsmSourceUrl` is optional (supply it if known). The script hashes the input file; it cannot independently prove the date or country coverage asserted by a manually supplied file. Keep the source files and generated manifest so the recorded hashes identify the exact inputs used. You may set `-OutputPath` to a different `.pmtiles` file; outputs inside the repository are restricted to `data/cartography/`, which is Git-ignored.
 
-`build.ps1` pulls the immutable image digest above, verifies all schema examples inside it, runs Planetiler `generate-custom` at the full Netherlands bounds `3.2,50.7,7.3,53.7` with z0–16, and runs the local PMTiles validator on the output. The pinned image was tested here: its `verify` command passed all six profile examples and its CLI advertises custom YAML profiles. The image does **not** provide the `check` subcommand (`check --help` returns “unknown profile or command”); archive checks therefore use the repository's PMTiles/MVT validator instead. A full PMTiles build with a national PBF has not been run here, so acceptance remains unverified.
+Example using a previously downloaded PBF without copying or renaming it:
+
+```powershell
+.\tools\cartography\build.ps1 `
+  -OsmPbfPath 'E:\maps\netherlands.osm.pbf' `
+  -OsmDate '20YY-MM-DD' `
+  -WaterPolygonsPath $WaterPolygons `
+  -WaterPolygonsDate $WaterDate `
+  -DockerMemoryLimit 12g `
+  -JavaHeap 8g
+```
+
+`build.ps1` pulls the immutable image digest above, verifies all schema examples inside it, runs Planetiler `generate-custom` at the full Netherlands bounds `3.2,50.7,7.3,53.7` with z0–16 and offline source resolution, and runs the local PMTiles validator on the output. The pinned image was tested here: its `verify` command passed all six profile examples and its CLI accepted the custom-generation options through source resolution; the probe stopped at intentionally missing fixture paths. The image does **not** provide the `check` subcommand (`check --help` returns “unknown profile or command”); archive checks therefore use the repository's PMTiles/MVT validator instead. A full PMTiles build with a national PBF has not been run here, so acceptance remains unverified.
 
 ### Windows PowerShell: validate and serve
 

@@ -144,6 +144,7 @@ function runBuild(java, jar, output, osm, water, tempDir, heap, bounds) {
       '--minzoom=0',
       '--maxzoom=16',
       '--tile_warning_size_mb=0.5',
+      '--offline',
       '--force'
     ];
     const start = process.hrtime.bigint();
