@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22.22.3+ within Node 22, 24.15.0+ within Node 24, or Node 26+, and npm (as required by the installed Nuxt version).
+- Node.js 22.24.0 and npm 10.9.9, pinned in `package.json` under `engines`. Use a Node version manager to select Node 22.24.0 and ensure its bundled npm 10.9.9 is first on `PATH`.
 - Docker with the Compose plugin for DynamoDB Local and its integration test.
 - Terraform 1.17.x only when validating infrastructure locally; CI uses 1.17.3.
 
@@ -11,8 +11,21 @@
 From the repository root:
 
 ```powershell
+node --version
+npm --version
+npm run check:toolchain
 npm ci
+git diff --exit-code -- package-lock.json
 ```
+
+The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Node 22.24.0 includes npm 10.9.9; if another npm takes precedence, correct `PATH` or install the pinned npm version.
+
+## Dependency updates and branch reconciliation
+
+- For normal work, use the clean-install commands above. Do not regenerate `package-lock.json` if dependencies are unchanged, and do not use `--force`, `--legacy-peer-deps`, or audit fixes to make an install pass.
+- For an intentional dependency change, coordinate ownership with other agents, switch to the pinned toolchain, and use the appropriate `npm install` command for the requested package change. Review both manifest and lockfile diffs for unintended upgrades or metadata churn; preserve unrelated locked versions and required peer entries, including `node_modules/@devframes/agentic/node_modules/crossws`. Run `npm ci` and confirm it leaves the reviewed lockfile unchanged before committing both files.
+- When reconciling a stale feature branch after main changes, first integrate current main with the maintainer's approval and preserve all intended manifest changes from both sides. If the branch has no dependency changes, retain main's current lockfile instead of regenerating it. If both sides changed dependencies, resolve the manifests deliberately, reconcile the lockfile using the pinned toolchain, review the complete diff against both parents, and retain necessary peer placements. Never accept a stale conflicting lockfile merely to resolve a conflict. Run the clean-install commands and relevant tests; use a normal corrective commit, not a force push.
+- If `npm ci` reports a missing lockfile entry, verify the toolchain and branch ancestry first. Reconcile against current main and the intended manifests; do not fall back to `npm install` in CI. Review any necessary lockfile-only repair for unrelated changes, then repeat the clean install on Linux and Windows.
 
 The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the tables `churches`, `game-sessions`, and `daily-challenges`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
