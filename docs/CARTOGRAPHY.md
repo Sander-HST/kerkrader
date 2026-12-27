@@ -167,111 +167,21 @@ curl -sS -D - -o /dev/null -H 'Range: bytes=0-126' \
 
 The response should be `206 Partial Content` with `Accept-Ranges: bytes` and `Content-Range: bytes 0-126/<archive-size>`. The server supports single byte ranges and CORS for local client testing; do not expose it as an internet-facing service. This proves range handling only when run against the actual generated archive. The automated test uses a synthetic PMTiles fixture, not a national archive.
 
-## Manual generation, publication, and rollback
+## Historical atlas playground
 
-`.github/workflows/publish-maps.yml` is a manually dispatched, independent map release path. Choose a dated OSM extract (`osm_date`) and a unique immutable version such as `nl-20261227` or `nl-20261227-profile2`. The version prefix must match the OSM snapshot date. Leave `publish` false for generation/validation only: that job has read-only repository permissions, downloads public inputs, computes and records their SHA-256 checksums, runs Planetiler and the archive/schema/coverage validator, checks local byte-range access, then retains the archive and build manifest as a one-day Actions artifact. It does not request AWS credentials or an OIDC token.
+The development-only `/dev/cartography` route previews the schema 1.0.0 archive without changing gameplay. It is omitted from production routes and prerendering. Start the range server above in one terminal and, in another, run:
 
-Publishing is a separate job and only runs when `publish` is explicitly true. Configure the GitHub `map-publishing` environment with required human reviewers, restrict its deployment branches to protected `main`/release branches, and set these environment variables after the authorized Terraform apply:
-
-- `AWS_REGION` (normally `eu-west-1`)
-- `AWS_MAP_PUBLISH_ROLE_ARN` (Terraform output `github_map_publisher_role_arn`)
-- `MAP_BUCKET_NAME` (Terraform output `maps_bucket_name`)
-- `MAP_PUBLIC_BASE_URL` (normally `https://kerkrader.nl`)
-
-The map publisher's OIDC trust is restricted to the exact `map-publishing` environment subject, and its S3 object permissions are limited to `maps/tiles/*`, `maps/manifests/*`, and `maps/active.json`. It has no delete permission. Versioned keys are uploaded with an S3 conditional create, full-object SHA-256 verification, and immutable cache metadata. The job rejects existing version keys, confirms remote object size/checksum/content type and lack of content encoding, and verifies a CloudFront `206` range response and `HEAD` headers before it writes `maps/active.json`. Publishing runs serialize; the one-day artifact is temporary handoff only, not a map backup.
-
-### Publish an existing archive from Windows PowerShell
-
-For infrequent updates, `tools/cartography/publish-existing.ps1` accepts an already generated PMTiles archive and its build manifest; it never runs Planetiler or regenerates data. It uses the same archive validator, `prepare-release.mjs`, SHA-256/size checks, `verify-range.mjs`, immutable S3 key layout, and active-pointer schema as the Actions workflow. The GitHub Actions workflow remains available as an alternative.
-
-First perform the local validation-only run. No AWS identity or AWS CLI configuration is needed:
-
-```powershell
-pwsh -NoProfile -File .\tools\cartography\publish-existing.ps1 `
-  -ArchivePath .\data\cartography\netherlands.pmtiles `
-  -BuildManifestPath .\data\cartography\netherlands.manifest.json `
-  -Version nl-YYYYMMDD
+```sh
+NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL=http://127.0.0.1:8088/netherlands.pmtiles npm run dev
 ```
 
-Replace `YYYYMMDD` with the build manifest's OSM source date in `YYYYMMDD` form. The script checks all archive/schema/coverage/source/checksum data and prepares the version manifest and pointer in a temporary directory, then exits without running any AWS commands. It also supports the normal rollback shape only through the GitHub workflow; use that workflow's separate `rollback_version` input for rollback.
+In PowerShell, set `$env:NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` to the same URL before `npm run dev`. The archive server must support CORS and HTTP byte ranges. The five switches change style-layer visibility on the same map and source; they are not game hints or security controls. The location selector covers urban, rural, island and southern samples. Zoom is displayed alongside the style name. The style overzooms the archive's native z16 tiles.
 
-For publication, have an authorized AWS administrator grant an operator-specific IAM Identity Center permission set or role the following policy scoped to the map bucket. Do not reuse the frontend deployment role, the GitHub OIDC role, a broad admin profile, or long-lived access keys. The policy intentionally has no bucket-level access, `ListBucket`, delete, ACL, or bucket-configuration actions. `s3:GetObject` is needed for `HeadObject` checksum/metadata verification and to conditionally replace the active pointer; `s3:PutObject` is needed for immutable uploads and activation.
+The atlas uses MapLibre GL JS (BSD-3-Clause), PMTiles (BSD-3-Clause), and OSM data with the attribution below. Labels request Noto Serif Regular glyphs from `fonts.openmaptiles.org`; Noto Serif is licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/). The glyph service requires network access and its availability and terms should be reviewed before any production use. The style uses no sprite assets. Missing archive, tile, glyph, or WebGL errors are shown in the playground; retry reloads the style on the existing map.
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Action": ["s3:GetObject", "s3:PutObject"],
-    "Resource": [
-      "arn:aws:s3:::<maps-bucket>/maps/tiles/*",
-      "arn:aws:s3:::<maps-bucket>/maps/manifests/*",
-      "arn:aws:s3:::<maps-bucket>/maps/active.json"
-    ]
-  }]
-}
-```
+Run the focused checks with `node --experimental-strip-types --test tests/cartography-style.test.mjs` and `npx playwright test tests/e2e/cartography.spec.mjs` (the latter starts a development server and expects the archive URL to be unset).
 
-After the administrator authorizes the profile, sign in and verify the identity first. The profile must resolve through AWS CLI configuration (for example, IAM Identity Center); `--profile` is passed explicitly on every AWS CLI request:
-
-```powershell
-aws sso login --profile kerkrader-map-publisher
-aws sts get-caller-identity --profile kerkrader-map-publisher --region eu-west-1
-```
-
-Then run the same command with `-Publish` and the exact Terraform map bucket output. The first interactive challenge must be answered exactly with `PUBLISH nl-YYYYMMDD` before archive or manifest uploads. The script rejects existing immutable keys and uses `If-None-Match: *` on uploads, verifies the returned and remote full-object SHA-256/size/content metadata, and checks CloudFront range GET/HEAD responses before activation. It then asks for a second exact confirmation, `ACTIVATE nl-YYYYMMDD`; activation uses the active pointer's current ETag with `If-Match` (or `If-None-Match: *` if no pointer exists), so a concurrent activation is rejected rather than overwritten.
-
-```powershell
-$mapBucket = "<maps_bucket_name Terraform output>"
-pwsh -NoProfile -File .\tools\cartography\publish-existing.ps1 `
-  -ArchivePath .\data\cartography\netherlands.pmtiles `
-  -BuildManifestPath .\data\cartography\netherlands.manifest.json `
-  -Version nl-YYYYMMDD `
-  -Publish `
-  -Profile kerkrader-map-publisher `
-  -BucketName $mapBucket `
-  -Region eu-west-1 `
-  -CloudFrontBaseUrl https://kerkrader.nl
-```
-
-The version must be unused and match the source date in the build manifest. Never retry an incomplete upload by replacing an immutable object: if an archive or manifest was uploaded but a later step failed, choose a new version or ask an administrator to inspect and deliberately clean up the orphaned object. If upload and range validation succeed but the second confirmation is declined, the versioned archive and manifest remain available and the active pointer is unchanged. The script removes its temporary prepared manifests on exit. Use the Actions rollback job for a compatible prior release. Do not run this publication command until the scoped identity and production origin are authorized and configured.
-
-The private map bucket is a separate CloudFront OAC origin, independent of the static frontend and church-media buckets:
-
-| Key | Purpose | Cache policy |
-| --- | --- | --- |
-| `/maps/tiles/nl-<version>.pmtiles` | Immutable archive | 1 year, immutable |
-| `/maps/manifests/nl-<version>.json` | Immutable versioned schema/provenance/validation manifest | 1 year, immutable |
-| `/maps/active.json` | Small active-version pointer | 60 seconds; maximum 5 minutes |
-
-Both manifest schemas currently use `schema_version: 1`; the embedded `tile_schema.version` is the cartography contract version (currently `1.0.0`). Consumers must reject unknown manifest schema versions and only use a tile schema whose layer/zoom contract they support. Additive fields can be introduced without changing the schema version; incompatible pointer or version-manifest shape changes require a schema bump and consumer update. The active pointer contains the version, manifest path, archive path, SHA-256, and size. Do not put mutable active state on a long-cache URL.
-
-CloudFront routes `GET`, `HEAD`, and `OPTIONS` under `/maps/` to the private map origin over HTTPS only, with compression disabled and no HTTP redirect. S3 CORS is restricted to the configured site origin, allows non-credentialed `GET`/`HEAD` range reads, and exposes byte-range headers; ordinary same-origin application reads do not depend on CORS. The publication check compares the CDN's first 127 bytes with the local verified archive. Use the same check against an authorized staging origin before production publication; the workflow's production CDN check runs only after a human approves the protected environment. It does not deploy or apply Terraform.
-
-Rollback is available through the same dispatch form: leave `osm_date`, `version`, and `publish` empty/false and set `rollback_version` to a previously published compatible version. The approved rollback job downloads that version's manifest and archive, verifies its S3 SHA-256 and size, reruns the full archive/schema/coverage validation, checks CDN byte-range access, then writes a new version of `maps/active.json`. Bucket versioning also retains prior pointer versions. Never overwrite or delete a versioned archive; do not enable automatic cleanup by default. Keep earlier working versions until an operator has validated the new release and explicitly approved retention cleanup. Cleanup is a separate administrator operation: first confirm the object is neither active nor within the agreed rollback-retention window, then delete exact object versions (including noncurrent versions) rather than using `aws s3 rm`, which only creates a delete marker in a versioned bucket. The publisher role deliberately has no delete permission.
-
-### Runner and cost model
-
-The only national-run measurements currently available are user-reported: 3m43s elapsed, 20m38s aggregate CPU, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. Peak RAM/disk and tile-size distribution have not been independently measured. The workflow therefore uses an organization-configured GitHub-hosted [`ubuntu-latest-8-cores` larger runner](https://docs.github.com/actions/reference/runners/larger-runners) (32 GB RAM, 300 GB disk) with an 8 GB Java heap: it accommodates the reported 5.5-core run and leaves room above the unmeasured temporary-disk footprint. The larger-runner label requires a GitHub Team/Enterprise organization that has enabled and granted the repository access to that runner; configure it before dispatch. If the measured peak disk or RAM changes, revisit runner sizing.
-
-At the published [Linux 8-core larger-runner rate](https://docs.github.com/billing/reference/actions-runner-pricing) checked 2026-12-27 ($0.022/minute), the reported 3m43s generation step rounds to four billable minutes, about $0.088 for that step alone. The total generation job also includes setup, two source downloads, validation, and artifact upload; its actual billable duration is not yet measured. Publishing and rollback use separate standard Linux jobs and are billed according to the repository's plan/runner rates. An occasional manual run has no idle-runner charge. The existing 1.9 GB archive costs approximately `1.9 × the eu-west-1 S3 Standard $/GB-month rate` for each retained version; manifests are negligible by comparison. S3 request charges include archive/manifest writes and verification reads. CloudFront transfer/request costs depend on actual visitor range-request volume and cache hits, which are not yet measured; the single 127-byte smoke range is negligible. Review current [AWS S3](https://aws.amazon.com/s3/pricing/) and GitHub prices before budgeting; these are usage formulas, not a quote or spending cap.
-
-Production/staging smoke-check command (run only against an authorized origin and a locally retained archive):
-
-```powershell
-node tools/cartography/verify-range.mjs `
-  --url https://kerkrader.nl/maps/tiles/nl-YYYYMMDD.pmtiles `
-  --archive data/cartography/nl-YYYYMMDD.pmtiles
-```
-
-Inspect the active pointer and its referenced version manifest without fetching the archive:
-
-```powershell
-curl.exe -fsS https://kerkrader.nl/maps/active.json
-curl.exe -fsS https://kerkrader.nl/maps/manifests/nl-YYYYMMDD.json
-```
-
-The workflow downloads dated Geofabrik OSM PBFs and the current OSM water-polygons file, and records the source dates, URLs and computed checksums in the build/version manifests. The workflow does not claim that a manually supplied date proves upstream authenticity; only the dated OSM URL is fixed by the workflow. Preserve these manifests with the map release for provenance. No PMTiles or source data is committed to Git or included in frontend artifacts.
+**Acceptance evidence still required:** the national archive was unavailable in this environment, and the glyph host could not be resolved. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual archive range/network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
 
 ## Attribution and ODbL
 
