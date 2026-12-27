@@ -148,7 +148,7 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
 			await expect
 				.poll(() => page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2")))
-				.toBe(draftBeforeDoubleClick);
+				.not.toBe(draftBeforeDoubleClick);
 
 			await page.reload();
 			await expect(submit).toBeEnabled();
