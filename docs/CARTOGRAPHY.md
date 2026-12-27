@@ -167,6 +167,22 @@ curl -sS -D - -o /dev/null -H 'Range: bytes=0-126' \
 
 The response should be `206 Partial Content` with `Accept-Ranges: bytes` and `Content-Range: bytes 0-126/<archive-size>`. The server supports single byte ranges and CORS for local client testing; do not expose it as an internet-facing service. This proves range handling only when run against the actual generated archive. The automated test uses a synthetic PMTiles fixture, not a national archive.
 
+## Historical atlas playground
+
+The development-only `/dev/cartography` route previews the schema 1.0.0 archive without changing gameplay. It is omitted from production routes and prerendering. Start the range server above in one terminal and, in another, run:
+
+```sh
+NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL=http://127.0.0.1:8088/netherlands.pmtiles npm run dev
+```
+
+In PowerShell, set `$env:NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` to the same URL before `npm run dev`. The archive server must support CORS and HTTP byte ranges. The five switches change style-layer visibility on the same map and source; they are not game hints or security controls. The location selector covers urban, rural, island and southern samples. Zoom is displayed alongside the style name. The style overzooms the archive's native z16 tiles.
+
+The atlas uses MapLibre GL JS (BSD-3-Clause), PMTiles (BSD-3-Clause), and OSM data with the attribution below. Labels request Noto Serif Regular glyphs from `fonts.openmaptiles.org`; Noto Serif is licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/). The glyph service requires network access and its availability and terms should be reviewed before any production use. The style uses no sprite assets. Missing archive, tile, glyph, or WebGL errors are shown in the playground; retry reloads the style on the existing map.
+
+Run the focused checks with `node --experimental-strip-types --test tests/cartography-style.test.mjs` and `npx playwright test tests/e2e/cartography.spec.mjs` (the latter starts a development server and expects the archive URL to be unset).
+
+**Acceptance evidence still required:** the national archive was unavailable in this environment, and the glyph host could not be resolved. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual archive range/network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
+
 ## Attribution and ODbL
 
 Display “© OpenStreetMap contributors” with a link to <https://www.openstreetmap.org/copyright> whenever the archive is presented. Both the Geofabrik extract and OSM-derived water polygons originate from OpenStreetMap; retain their source dates, checksums, and source URLs when known in the build manifest. OSM data is available under the Open Database License (ODbL) 1.0: <https://opendatacommons.org/licenses/odbl/1-0/>. Distribution of an adapted database may trigger ODbL share-alike obligations; comply with the license's attribution and notice requirements and obtain legal review for the final publication model. The public map layers are display choices, not a security boundary.

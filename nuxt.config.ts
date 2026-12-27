@@ -11,6 +11,17 @@ export default defineNuxtConfig({
 	compatibilityDate: "2025-07-15",
 	devtools: { enabled: true },
 	css: ["~/assets/styles/main.css", "~/assets/styles/main.scss"],
+	vite: {
+		optimizeDeps: { exclude: ["maplibre-gl"] },
+	},
+	hooks: {
+		"pages:extend"(pages) {
+			if (process.env.NODE_ENV !== "development") {
+				const index = pages.findIndex((page) => page.file?.endsWith("/dev/cartography.vue"));
+				if (index !== -1) pages.splice(index, 1);
+			}
+		},
+	},
 	runtimeConfig: {
 		appSecret: "",
 		appURL: "",
@@ -46,6 +57,7 @@ export default defineNuxtConfig({
 		public: {
 			mediaBaseUrl: process.env.NUXT_PUBLIC_MEDIA_BASE_URL || "/",
 			devGameResetEnabled: process.env.NUXT_PUBLIC_DEV_GAME_RESET_ENABLED === "true",
+			cartographyArchiveUrl: process.env.NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL || "",
 		},
 	},
 	nitro: {
