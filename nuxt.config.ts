@@ -50,6 +50,7 @@ export default defineNuxtConfig({
 			dir: process.env.NITRO_OUTPUT_DIR || ".output",
 		},
 		prerender: {
+			ignore: ["/api/"],
 			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen"],
 		},
 	},
