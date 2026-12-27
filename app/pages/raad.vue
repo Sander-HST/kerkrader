@@ -44,7 +44,6 @@
 
 					<section class="game-map-panel panel" aria-label="Kaart en antwoord">
 						<GameMap
-							:current="session.roundIndex"
 							:guess="selectedGuess"
 							:result="revealResult"
 							:reveal="session.state === 'revealing'"
@@ -160,7 +159,7 @@ function submitGuess(): void {
 	void confirmGuess(selectedGuess.value);
 }
 
-function updateSelectedGuess(coordinates: Coordinates): void {
+function updateSelectedGuess(coordinates: Coordinates | null): void {
 	selectedGuess.value = coordinates;
 	selectGuess(coordinates);
 }

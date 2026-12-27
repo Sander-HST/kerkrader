@@ -442,7 +442,7 @@
 }
 
 .game-map {
-	background: #e8e5d8;
+	background: #d9d8cf;
 }
 
 .game-map__canvas {
@@ -453,6 +453,11 @@
 .game-map .leaflet-container {
 	z-index: 0;
 	font-family: var(--font-body);
+	background: #d9d8cf;
+}
+
+.game-map .game-map__guess-pin {
+	filter: drop-shadow(0 2px 3px rgb(41 45 42 / 55%));
 }
 
 .game-map__fallback {
