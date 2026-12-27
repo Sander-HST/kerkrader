@@ -58,3 +58,25 @@ test('frontend deployment and its role cannot publish or delete map objects', as
   assert.match(s3, /allowed_headers\s+= \["Range"\]/);
   assert.match(s3, /"Content-Range"/);
 });
+
+test('local PowerShell publishing is dry-run by default and requires two version confirmations', async () => {
+  const publisher = await read('tools/cartography/publish-existing.ps1');
+  assert.match(publisher, /prepare-release\.mjs/);
+  assert.match(publisher, /verify-archive\.mjs/);
+  assert.match(publisher, /verify-range\.mjs/);
+  assert.match(publisher, /if \(-not \$Publish\)[\s\S]*?No AWS commands were run/);
+  assert.match(publisher, /--profile', \$Profile/);
+  assert.match(publisher, /Type PUBLISH \$Version/);
+  assert.match(publisher, /Type ACTIVATE \$Version/);
+  assert.match(publisher, /'--if-none-match', '\*'/);
+  assert.match(publisher, /'--if-match', \$currentPointer\.ETag/);
+  assert.match(publisher, /Refusing to overwrite existing immutable object/);
+  assert.ok(publisher.indexOf('PUBLISH $Version') < publisher.indexOf("'s3api', 'put-object'"));
+  assert.ok(publisher.indexOf('ACTIVATE $Version') < publisher.lastIndexOf("'s3api', 'put-object'"));
+});
+
+test('GitHub workflow remains available alongside the local publisher', async () => {
+  const workflow = await read('.github/workflows/publish-maps.yml');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /name: Publish validated map/);
+});

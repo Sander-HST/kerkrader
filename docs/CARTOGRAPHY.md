@@ -180,6 +180,62 @@ Publishing is a separate job and only runs when `publish` is explicitly true. Co
 
 The map publisher's OIDC trust is restricted to the exact `map-publishing` environment subject, and its S3 object permissions are limited to `maps/tiles/*`, `maps/manifests/*`, and `maps/active.json`. It has no delete permission. Versioned keys are uploaded with an S3 conditional create, full-object SHA-256 verification, and immutable cache metadata. The job rejects existing version keys, confirms remote object size/checksum/content type and lack of content encoding, and verifies a CloudFront `206` range response and `HEAD` headers before it writes `maps/active.json`. Publishing runs serialize; the one-day artifact is temporary handoff only, not a map backup.
 
+### Publish an existing archive from Windows PowerShell
+
+For infrequent updates, `tools/cartography/publish-existing.ps1` accepts an already generated PMTiles archive and its build manifest; it never runs Planetiler or regenerates data. It uses the same archive validator, `prepare-release.mjs`, SHA-256/size checks, `verify-range.mjs`, immutable S3 key layout, and active-pointer schema as the Actions workflow. The GitHub Actions workflow remains available as an alternative.
+
+First perform the local validation-only run. No AWS identity or AWS CLI configuration is needed:
+
+```powershell
+pwsh -NoProfile -File .\tools\cartography\publish-existing.ps1 `
+  -ArchivePath .\data\cartography\netherlands.pmtiles `
+  -BuildManifestPath .\data\cartography\netherlands.manifest.json `
+  -Version nl-YYYYMMDD
+```
+
+Replace `YYYYMMDD` with the build manifest's OSM source date in `YYYYMMDD` form. The script checks all archive/schema/coverage/source/checksum data and prepares the version manifest and pointer in a temporary directory, then exits without running any AWS commands. It also supports the normal rollback shape only through the GitHub workflow; use that workflow's separate `rollback_version` input for rollback.
+
+For publication, have an authorized AWS administrator grant an operator-specific IAM Identity Center permission set or role the following policy scoped to the map bucket. Do not reuse the frontend deployment role, the GitHub OIDC role, a broad admin profile, or long-lived access keys. The policy intentionally has no bucket-level access, `ListBucket`, delete, ACL, or bucket-configuration actions. `s3:GetObject` is needed for `HeadObject` checksum/metadata verification and to conditionally replace the active pointer; `s3:PutObject` is needed for immutable uploads and activation.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["s3:GetObject", "s3:PutObject"],
+    "Resource": [
+      "arn:aws:s3:::<maps-bucket>/maps/tiles/*",
+      "arn:aws:s3:::<maps-bucket>/maps/manifests/*",
+      "arn:aws:s3:::<maps-bucket>/maps/active.json"
+    ]
+  }]
+}
+```
+
+After the administrator authorizes the profile, sign in and verify the identity first. The profile must resolve through AWS CLI configuration (for example, IAM Identity Center); `--profile` is passed explicitly on every AWS CLI request:
+
+```powershell
+aws sso login --profile kerkrader-map-publisher
+aws sts get-caller-identity --profile kerkrader-map-publisher --region eu-west-1
+```
+
+Then run the same command with `-Publish` and the exact Terraform map bucket output. The first interactive challenge must be answered exactly with `PUBLISH nl-YYYYMMDD` before archive or manifest uploads. The script rejects existing immutable keys and uses `If-None-Match: *` on uploads, verifies the returned and remote full-object SHA-256/size/content metadata, and checks CloudFront range GET/HEAD responses before activation. It then asks for a second exact confirmation, `ACTIVATE nl-YYYYMMDD`; activation uses the active pointer's current ETag with `If-Match` (or `If-None-Match: *` if no pointer exists), so a concurrent activation is rejected rather than overwritten.
+
+```powershell
+$mapBucket = "<maps_bucket_name Terraform output>"
+pwsh -NoProfile -File .\tools\cartography\publish-existing.ps1 `
+  -ArchivePath .\data\cartography\netherlands.pmtiles `
+  -BuildManifestPath .\data\cartography\netherlands.manifest.json `
+  -Version nl-YYYYMMDD `
+  -Publish `
+  -Profile kerkrader-map-publisher `
+  -BucketName $mapBucket `
+  -Region eu-west-1 `
+  -CloudFrontBaseUrl https://kerkrader.nl
+```
+
+The version must be unused and match the source date in the build manifest. Never retry an incomplete upload by replacing an immutable object: if an archive or manifest was uploaded but a later step failed, choose a new version or ask an administrator to inspect and deliberately clean up the orphaned object. If upload and range validation succeed but the second confirmation is declined, the versioned archive and manifest remain available and the active pointer is unchanged. The script removes its temporary prepared manifests on exit. Use the Actions rollback job for a compatible prior release. Do not run this publication command until the scoped identity and production origin are authorized and configured.
+
 The private map bucket is a separate CloudFront OAC origin, independent of the static frontend and church-media buckets:
 
 | Key | Purpose | Cache policy |
@@ -223,6 +279,6 @@ Display “© OpenStreetMap contributors” with a link to <https://www.openstre
 
 ## Current evidence and remaining work
 
-- Reported by the user: the national build completed with the timings and artifact size above. The previous validator failed before validating it.
-- Not verified: national archive layer/sample validation, peak resources and compressed tile-size distribution, and HTTP range requests against the national archive. Run the standalone validation command above against the existing archive and manifest; regeneration is not needed to validate them.
-- National generation metrics reported by the user: 3m43s elapsed, 20m38s CPU time, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. These are reported measurements, not independently measured here. No national archive was available in this environment, so its tile-size distribution and successful validation remain pending.
+- Confirmed by the maintainer: the existing full Netherlands archive passed the repository's archive/schema/coverage validation, and its local HTTP range test returned `206 Partial Content` for bytes `0-126` with the expected `Content-Range` and archive bytes. This task did not independently rerun those checks because the ignored national archive was not present in this workspace.
+- The confirmed generation measurements are 3m43s elapsed, 20m38s CPU time, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. The national tile-size percentile/oversized-tile report and peak RAM/disk measurements are not recorded here.
+- Production CloudFront range retrieval, active-pointer behavior, Terraform apply, and production publication remain unverified and require separate authorization.
