@@ -34,9 +34,7 @@ server.registerTool(
 	}),
 );
 
-try {
-	await server.connect(new StdioServerTransport());
-} catch {
+server.connect(new StdioServerTransport()).catch(() => {
 	console.error("The local Kerkrader MCP server could not start.");
 	process.exitCode = 1;
-}
+});
