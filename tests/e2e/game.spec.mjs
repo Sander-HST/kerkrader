@@ -182,8 +182,23 @@ test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) =
 	try {
 		const page = await context.newPage();
 		const tileFixture = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#d9d8cf"/></svg>';
+		let holdTileResponses = false;
+		let notifySlowTileRequest;
+		const slowTileRequest = new Promise((resolve) => {
+			notifySlowTileRequest = resolve;
+		});
+		let releaseSlowTileResponses;
+		const slowTileResponseGate = new Promise((resolve) => {
+			releaseSlowTileResponses = resolve;
+		});
 		await page.route("https://server.arcgisonline.com/**", (route) =>
-			route.fulfill({ status: 200, contentType: "image/svg+xml", body: tileFixture }),
+			(async () => {
+				if (holdTileResponses) {
+					notifySlowTileRequest();
+					await slowTileResponseGate;
+				}
+				await route.fulfill({ status: 200, contentType: "image/svg+xml", body: tileFixture });
+			})(),
 		);
 		await page.goto("http://127.0.0.1:4179/");
 		await page.getByRole("link", { name: "Speel de dagelijkse uitdaging." }).click();
@@ -191,6 +206,7 @@ test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) =
 
 		const map = page.locator(".game-map .leaflet-container");
 		await expect(map).toHaveClass(/leaflet-touch-zoom/);
+		await expect.poll(() => map.locator(".leaflet-tile-loaded").count()).toBeGreaterThan(0);
 		await map.tap({ position: { x: 100, y: 130 } });
 		const submit = page.getByRole("button", { name: "Bevestig je gok" });
 		await expect(submit).toBeEnabled();
@@ -207,10 +223,18 @@ test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) =
 			});
 		const mapBounds = await map.boundingBox();
 		if (!mapBounds) throw new Error("Map was not visible.");
+		const existingTile = await map
+			.locator(".leaflet-tile-loaded")
+			.first()
+			.evaluateHandle((tile) => tile);
+		const tileLayer = await map
+			.locator(".leaflet-tile-pane > .leaflet-layer")
+			.evaluateHandle((layer) => layer);
 		const centerX = mapBounds.x + mapBounds.width / 2;
 		const centerY = mapBounds.y + mapBounds.height / 2;
 		const scrollY = await page.evaluate(() => window.scrollY);
 		const cdp = await context.newCDPSession(page);
+		holdTileResponses = true;
 		await cdp.send("Input.dispatchTouchEvent", {
 			type: "touchStart",
 			touchPoints: [
@@ -226,6 +250,18 @@ test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) =
 			],
 		});
 		await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		await slowTileRequest;
+		expect(await existingTile.evaluate((tile) => tile.isConnected)).toBe(true);
+		expect(
+			await page.evaluate(
+				(layer) =>
+					layer === document.querySelector(".game-map .leaflet-tile-pane > .leaflet-layer"),
+				tileLayer,
+			),
+		).toBe(true);
+		expect(await map.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+			"rgb(217, 216, 207)",
+		);
 		const markerMoved = async () => {
 			const point = await map.locator(".game-map__guess-pin").evaluate((marker) => {
 				const bounds = marker.getBoundingClientRect();
@@ -244,6 +280,11 @@ test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) =
 			.toBe(draftBeforePinch);
 		expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
 
+		holdTileResponses = false;
+		releaseSlowTileResponses();
+		await cdp.detach();
+		await existingTile.dispose();
+		await tileLayer.dispose();
 		const mapWidth = await map.evaluate((element) => element.clientWidth);
 		await page.setViewportSize({ width: 340, height: 780 });
 		await expect.poll(() => map.evaluate((element) => element.clientWidth)).toBeLessThan(mapWidth);
