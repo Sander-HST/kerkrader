@@ -41,7 +41,8 @@ test("single-click places immediately and double-click places and zooms", async 
 	await page.getByLabel("Breedtegraad").fill("52");
 	await page.getByLabel("Lengtegraad").fill("5");
 	await map.click({ position: { x: 120, y: 180 } });
-	await page.getByRole("button", { name: "Plaats marker" }).click();
+	await page.getByRole("button", { name: "Plaats marker" }).focus();
+	await page.keyboard.press("Enter");
 	expect(
 		JSON.parse(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).coordinates,
 	).toEqual({ lat: 52, lng: 5 });
@@ -176,7 +177,12 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await page.getByLabel("Lengtegraad").fill("5");
 			await page.getByRole("button", { name: "Plaats marker" }).click();
 		}
+		const responsePromise = page.waitForResponse((response) =>
+			response.url().endsWith("/api/game/guess") && response.request().method() === "POST",
+		);
 		await submit.click();
+		const submitted = await (await responsePromise).json();
+		const authoritativeResult = submitted.rounds[round - 1].result;
 		await expect(page.getByText("Je zocht naar")).toBeVisible();
 		await expectMapAndTilesRetained();
 		await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
@@ -188,6 +194,7 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 		await expect(page.locator(".reveal-card__heading").getByText(church.location, { exact: true })).toBeVisible();
 		await expect(page.locator(".reveal-card__distance")).toContainText("tussen jouw gok en de kerk");
 		await expect(page.locator(".reveal-card__description")).toHaveText(church.historicalDescription);
+		await expect(page.locator(".round-points strong")).toHaveText(`+${authoritativeResult.score.toLocaleString("nl-NL")}`);
 		const score = Number((await page.locator(".round-points strong").innerText()).replace(/[+.]/g, ""));
 		expect(score).toBeGreaterThanOrEqual(0);
 		expect(score).toBeLessThanOrEqual(1000);
@@ -230,6 +237,74 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 	await expect(page.locator(".game-heading__round")).toHaveText("Kerk 1 van 5", { useInnerText: true });
 	await expect(page.locator(".game-progress__score")).toHaveText("0");
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+});
+
+test("reveal frames exact, ordinary and distant guesses without replaying on restore", async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.route("https://server.arcgisonline.com/**", (route) =>
+		route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' }),
+	);
+	await page.goto("/");
+	await page.getByRole("link", { name: "Speel de dagelijkse uitdaging." }).click();
+	const map = page.locator(".game-map .leaflet-container");
+	let mapElement = await map.evaluateHandle((element) => element);
+	for (let round = 0; round < 3; round++) {
+		const clue = await page.locator(".game-clue__text").innerText();
+		const church = churches.find((item) => item.clue === clue);
+		expect(church).toBeDefined();
+		const guess = round === 0 ? church.coordinates : round === 1 ? { lat: 52, lng: 5 } : { lat: -20, lng: -160 };
+		await page.getByText("Marker plaatsen met coördinaten").click();
+		await page.getByLabel("Breedtegraad").fill(String(guess.lat));
+		await page.getByLabel("Lengtegraad").fill(String(guess.lng));
+		await page.getByRole("button", { name: "Plaats marker" }).click();
+		await expect(page.locator(".game-map__answer-pin")).toHaveCount(0);
+		await expect(page.locator(".reveal-card")).toHaveCount(0);
+		const responsePromise = page.waitForResponse((response) =>
+			response.url().endsWith("/api/game/guess") && response.request().method() === "POST",
+		);
+		await page.getByRole("button", { name: "Bevestig je gok" }).click();
+		const submitted = await (await responsePromise).json();
+		const result = submitted.rounds[round].result;
+		await expect(page.locator(".reveal-card h2")).toHaveText(result.churchName);
+		await expect(page.locator(".reveal-card__heading")).toContainText(result.location);
+		await expect(page.locator(".round-points strong")).toHaveText(`+${result.score.toLocaleString("nl-NL")}`);
+		await expect(page.locator(".reveal-card__description")).toHaveText(result.historicalDescription);
+		const distance = result.distanceKm < 1
+			? `${Math.round(result.distanceKm * 1000).toLocaleString("nl-NL")} meter`
+			: `${new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(result.distanceKm)} km`;
+		await expect(map.locator(".game-map__distance")).toHaveText(distance);
+		await expect(page.locator(".reveal-card__distance")).toContainText(distance);
+		await expect(page.locator('[role="status"]').filter({ hasText: result.churchName })).toContainText(`${result.score.toLocaleString("nl-NL")} punten`);
+		await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
+		await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+		await expect.poll(async () => map.evaluate((element) => {
+			const bounds = element.getBoundingClientRect();
+			return [...element.querySelectorAll(".game-map__guess-pin, .game-map__answer-pin")].every((marker) => {
+				const pin = marker.getBoundingClientRect();
+				return pin.left >= bounds.left && pin.right <= bounds.right && pin.top >= bounds.top && pin.bottom <= bounds.bottom;
+			});
+		})).toBe(true);
+		expect(await map.evaluate((element, original) => element === original, mapElement)).toBe(true);
+		if (round === 0) {
+			expect(result.distanceKm).toBe(0);
+			await expect(page.getByText("Heilige precisie!", { exact: true })).toBeVisible();
+			await expect(map.locator(".game-map__guess-pin")).toHaveClass(/coincident/);
+			await page.getByRole("button", { name: "Zoom in" }).click();
+			const paneStyle = await map.locator(".leaflet-map-pane").getAttribute("style");
+			await page.waitForTimeout(1000);
+			await expect(map.locator(".leaflet-map-pane")).toHaveAttribute("style", paneStyle);
+			await page.reload();
+			await expect(page.locator(".round-points strong")).toHaveText(`+${result.score.toLocaleString("nl-NL")}`);
+			await expect(map.locator(".game-map__reveal-line")).not.toHaveClass(/animated/);
+			await mapElement.dispose();
+			mapElement = await map.evaluateHandle((element) => element);
+		}
+		await page.getByRole("button", { name: "Volgende kerk" }).click();
+		await expect(map.locator(".leaflet-marker-icon")).toHaveCount(0);
+		await expect(map.locator(".game-map__distance")).toHaveCount(0);
+	}
+	await mapElement.dispose();
 });
 
 test("touch taps and pinch zoom preserve the draft guess", async ({ browser }) => {
