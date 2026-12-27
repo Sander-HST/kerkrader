@@ -1,0 +1,20 @@
+{
+  "name": "kerkrader-local",
+  "interface": {
+    "displayName": "Kerkrader local"
+  },
+  "plugins": [
+    {
+      "name": "kerkrader-local",
+      "source": {
+        "source": "local",
+        "path": "./plugins/kerkrader-local"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

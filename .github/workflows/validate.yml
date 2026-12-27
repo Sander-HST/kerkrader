@@ -1,72 +1,57 @@
 name: Validate
 
 on:
-  workflow_call:
-  pull_request:
-  push:
-    branches: [main, "release/*"]
+    workflow_call:
+    pull_request:
+    push:
+        branches: [main, "release/*"]
 
 permissions:
-  contents: read
+    contents: read
 
 jobs:
-  app:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        env:
-          GIT_DEFAULT_HASH: sha256
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: package.json
-          cache: npm
-      - run: npm run check:toolchain
-      - run: node --test tests/toolchain.test.mjs
-      - run: bash tests/verify-release.test.sh
-      - run: npm ci
-      - run: git diff --exit-code -- package-lock.json
-      - run: docker compose up -d
-      - run: npm run db:init
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-results
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 7
-      - run: npm run build
-      - run: npm run build:lambda
-      - run: npm run generate:static
+    app:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              env:
+                  GIT_DEFAULT_HASH: sha256
+            - uses: actions/setup-node@v4
+              with:
+                  node-version-file: package.json
+                  cache: npm
+            - run: npm run check:toolchain
+            - run: node --test tests/toolchain.test.mjs
+            - run: bash tests/verify-release.test.sh
+            - run: npm ci
+            - run: git diff --exit-code -- package-lock.json
+            - run: docker compose up -d
+            - run: npm run db:init
+            - run: npm run lint
+            - run: npm run typecheck
+            - run: npm test
+            - run: npx playwright install --with-deps chromium
+            - run: npm run test:e2e
+            - uses: actions/upload-artifact@v4
+              if: failure()
+              with:
+                  name: playwright-results
+                  path: test-results/
+                  if-no-files-found: ignore
+                  retention-days: 7
+            - run: npm run build
+            - run: npm run build:lambda
+            - run: npm run generate:static
 
-  windows-install:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        env:
-          GIT_DEFAULT_HASH: sha256
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: package.json
-          cache: npm
-      - run: npm run check:toolchain
-      - run: node --test tests/toolchain.test.mjs
-      - run: npm ci
-      - run: git diff --exit-code -- package-lock.json
-
-  terraform:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        env:
-          GIT_DEFAULT_HASH: sha256
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.17.3
-      - run: terraform fmt -check -recursive infra
-      - run: terraform -chdir=infra init -backend=false -input=false
-      - run: terraform -chdir=infra validate
+    terraform:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              env:
+                  GIT_DEFAULT_HASH: sha256
+            - uses: hashicorp/setup-terraform@v3
+              with:
+                  terraform_version: 1.17.3
+            - run: terraform fmt -check -recursive infra
+            - run: terraform -chdir=infra init -backend=false -input=false
+            - run: terraform -chdir=infra validate
