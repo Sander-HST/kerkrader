@@ -71,7 +71,7 @@
 			<template v-else>Klik of tik op de kaart om je gok te plaatsen.</template>
 		</p>
 		<details v-if="allowGuess && !reveal" class="coordinate-entry">
-			<summary>Alternatief: coördinaten invoeren</summary>
+			<summary>Marker plaatsen met coördinaten</summary>
 			<form class="coordinate-entry__form" @submit.prevent="submitCoordinates">
 				<label>
 					Breedtegraad

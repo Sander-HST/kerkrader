@@ -37,7 +37,7 @@ test("single-click places immediately and double-click places and zooms", async 
 	).coordinates;
 	expect(secondGuess).not.toEqual(firstGuess);
 
-	await page.getByText("Alternatief: coördinaten invoeren").click();
+	await page.getByText("Marker plaatsen met coördinaten").click();
 	await page.getByLabel("Breedtegraad").fill("52");
 	await page.getByLabel("Lengtegraad").fill("5");
 	await map.click({ position: { x: 120, y: 180 } });
@@ -66,6 +66,12 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			return { x: bounds.left + 19, y: bounds.top + 48 };
 		});
 	}
+	async function waitForMapMotion() {
+		await map.evaluate(() => new Promise((resolve) =>
+			requestAnimationFrame(() => requestAnimationFrame(resolve)),
+		));
+		await expect(map.locator(".leaflet-map-pane")).not.toHaveClass(/leaflet-(pan|zoom)-anim/);
+	}
 	async function expectMapAndTilesRetained() {
 		const retained = await page.evaluate(
 			([mapNode, tileNode]) =>
@@ -88,6 +94,7 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await map.dblclick({ position: { x: 280, y: 190 } });
 			await expect(submit).toBeEnabled();
 			await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+			await waitForMapMotion();
 			const guessAfterDoubleClick = await page.evaluate(() =>
 				localStorage.getItem("kerkrader.daily-draft.v2"),
 			);
@@ -98,6 +105,7 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await page.mouse.down();
 			await page.mouse.move(mapBox.x + 150, mapBox.y + 150, { steps: 5 });
 			await page.mouse.up();
+			await waitForMapMotion();
 			await expect(submit).toBeEnabled();
 			await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
 			await expect
@@ -158,7 +166,7 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 				.locator(".game-map .leaflet-tile-pane > .leaflet-layer")
 				.evaluateHandle((element) => element);
 		} else {
-			await page.getByText("Alternatief: coördinaten invoeren").click();
+			await page.getByText("Marker plaatsen met coördinaten").click();
 			if (round === 2) {
 				await page.getByLabel("Breedtegraad").fill("91");
 				await page.getByLabel("Lengtegraad").fill("5");
