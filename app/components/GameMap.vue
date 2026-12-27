@@ -5,7 +5,7 @@
 				<LMap
 					:center="mapCenter"
 					:zoom="mapZoom"
-					:min-zoom="3"
+					:min-zoom="0"
 					:max-zoom="19"
 					:options="{
 						scrollWheelZoom: true,
@@ -34,30 +34,40 @@
 					/>
 					<LMarker
 						v-if="guess"
-						:lat-lng="[guess.lat, guess.lng]"
+						:lat-lng="guessPosition"
 						:z-index-offset="1000"
 					>
 						<LIcon
 							:icon-url="guessPinUrl"
 							:icon-size="[38, 50]"
 							:icon-anchor="[19, 48]"
-							class-name="game-map__guess-pin"
+							:class-name="coincident ? 'game-map__guess-pin game-map__guess-pin--coincident' : 'game-map__guess-pin'"
 						/>
 					</LMarker>
 					<template v-if="reveal && result">
 						<LMarker
 							:lat-lng="[result.correctCoordinates.lat, result.correctCoordinates.lng]"
-						/>
+							:z-index-offset="900"
+						>
+							<LIcon
+								:icon-url="answerPinUrl"
+								:icon-size="[38, 50]"
+								:icon-anchor="[19, 48]"
+								class-name="game-map__answer-pin"
+							/>
+						</LMarker>
 						<LPolyline
 							v-if="guess"
-							:lat-lngs="[
-								[guess.lat, guess.lng],
-								[result.correctCoordinates.lat, result.correctCoordinates.lng],
-							]"
-							:color="'#a35d43'"
-							:weight="3"
-							:dash-array="'7 8'"
-						/>
+							:lat-lngs="revealLine"
+							color="#fff9eb"
+							:weight="5"
+							dash-array="7 8"
+							:class-name="animateReveal ? 'game-map__reveal-line game-map__reveal-line--animated' : 'game-map__reveal-line'"
+						>
+							<LTooltip :permanent="true" direction="top" :offset="[0, -12]" class-name="game-map__distance">
+								<span aria-hidden="true">{{ formatRevealDistance(result.distanceKm) }}</span>
+							</LTooltip>
+						</LPolyline>
 					</template>
 				</LMap>
 				<template #fallback>
@@ -91,9 +101,16 @@
 
 <script setup lang="ts">
 import type { Coordinates, RoundResult } from "../game/models";
+import { formatRevealDistance, revealPoints } from "../game/revealPresentation";
 
 interface MapInstance {
 	invalidateSize(options?: { pan?: boolean; debounceMoveend?: boolean }): MapInstance;
+	fitBounds(bounds: [[number, number], [number, number]], options: {
+		padding: [number, number];
+		maxZoom: number;
+		animate: boolean;
+		duration: number;
+	}): MapInstance;
 }
 
 const props = defineProps<{
@@ -101,6 +118,7 @@ const props = defineProps<{
 	result: RoundResult | null;
 	reveal: boolean;
 	allowGuess: boolean;
+	animateReveal: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -124,24 +142,30 @@ const errorTileUrl = `data:image/svg+xml,${encodeURIComponent(
 const guessPinUrl = `data:image/svg+xml,${encodeURIComponent(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="50" viewBox="0 0 38 50"><path d="M19 2C9.6 2 2 9.6 2 19c0 12.3 17 29 17 29s17-16.7 17-29C36 9.6 28.4 2 19 2Z" fill="#a35d43" stroke="#f5f2e9" stroke-width="3"/><circle cx="19" cy="18" r="7" fill="#f5f2e9"/><circle cx="19" cy="18" r="3" fill="#344d40"/></svg>',
 )}`;
+const answerPinUrl = `data:image/svg+xml,${encodeURIComponent(
+	'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="50" viewBox="0 0 38 50"><path d="M19 2C9.6 2 2 9.6 2 19c0 12.3 17 29 17 29s17-16.7 17-29C36 9.6 28.4 2 19 2Z" fill="#344d40" stroke="#fff9eb" stroke-width="3"/><path d="M19 10v17M14 15h10" stroke="#fff9eb" stroke-width="3" stroke-linecap="round"/></svg>',
+)}`;
+const revealLine = computed<[[number, number], [number, number]]>(() =>
+	props.guess && props.result ? revealPoints(props.guess, props.result.correctCoordinates) : [[0, 0], [0, 0]],
+);
+const guessPosition = computed<[number, number]>(() =>
+	props.reveal && props.result && props.guess ? revealLine.value[0] : [props.guess?.lat ?? 0, props.guess?.lng ?? 0],
+);
+const coincident = computed(() => Boolean(props.reveal && props.guess && props.result &&
+	props.guess.lat === props.result.correctCoordinates.lat &&
+	props.guess.lng === props.result.correctCoordinates.lng));
 
 watch(
 	() => [props.reveal, props.result, props.guess] as const,
-	([reveal, result, guess]) => {
-		if (!reveal || !result || !guess) return;
-		mapCenter.value = [
-			(guess.lat + result.correctCoordinates.lat) / 2,
-			(guess.lng + result.correctCoordinates.lng) / 2,
-		];
-		mapZoom.value = Math.max(
-			4,
-			Math.min(14, Math.floor(12 - Math.log2(Math.max(result.distanceKm, 1) / 5))),
-		);
+	([reveal]) => {
+		if (!reveal) framedReveal = false;
+		else frameReveal();
 	},
-	{ immediate: true },
+	{ flush: "post" },
 );
 
 let mapInstance: MapInstance | null = null;
+let framedReveal = false;
 let resizeObserver: ResizeObserver | null = null;
 const activePointers = new Map<number, { x: number; y: number }>();
 let pointerMoved = false;
@@ -150,6 +174,19 @@ let ignoreNextClick = false;
 function handleMapReady(map: MapInstance): void {
 	mapInstance = map;
 	map.invalidateSize({ pan: false });
+	frameReveal();
+}
+
+function frameReveal(): void {
+	if (framedReveal || !mapInstance || !props.reveal || !props.result || !props.guess) return;
+	framedReveal = true;
+	const padding = Math.min(60, Math.max(30, (mapCanvas.value?.clientWidth ?? 400) * 0.1));
+	mapInstance.fitBounds(revealLine.value, {
+		padding: [padding, padding],
+		maxZoom: 14,
+		animate: props.animateReveal && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+		duration: 0.8,
+	});
 }
 
 onMounted(() => {

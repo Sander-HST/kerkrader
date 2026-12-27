@@ -48,18 +48,20 @@
 							:result="revealResult"
 							:reveal="session.state === 'revealing'"
 							:allow-guess="session.state === 'guessing' && !submitting"
+							:animate-reveal="freshReveal"
 							@guess="updateSelectedGuess"
 						/>
 
-						<div v-if="revealResult" class="reveal-card" aria-live="polite">
+						<p class="sr-only" role="status">{{ resultAnnouncement }}</p>
+						<div v-if="revealResult && session.state === 'revealing'" class="reveal-card">
 							<div class="reveal-card__heading">
 								<div>
 									<p class="eyebrow">Je zocht naar</p>
 									<h2>{{ revealResult.churchName }}</h2>
 									<p>{{ revealResult.location }}</p>
 								</div>
-								<div class="round-points">
-									<strong>+{{ revealResult.score.toLocaleString("nl-NL") }}</strong>
+								<div class="round-points" aria-hidden="true">
+									<strong>+{{ displayedScore.toLocaleString("nl-NL") }}</strong>
 									<span>punten</span>
 								</div>
 							</div>
@@ -67,6 +69,7 @@
 								<span aria-hidden="true">↗</span>
 								{{ distanceLabel }} tussen jouw gok en de kerk
 							</p>
+							<p class="reveal-card__feedback">{{ revealFeedback(revealResult.distanceKm) }}</p>
 							<p class="reveal-card__description">{{ revealResult.historicalDescription }}</p>
 						</div>
 
@@ -109,6 +112,7 @@
 
 <script setup lang="ts">
 import type { Coordinates } from "../game/models";
+import { formatRevealDistance, revealFeedback } from "../game/revealPresentation";
 
 const {
 	challenge,
@@ -124,6 +128,9 @@ const {
 	continueGame,
 } = useDailyGame();
 const selectedGuess = ref<Coordinates | null>(null);
+const freshReveal = ref(false);
+const displayedScore = ref(0);
+let scoreFrame: number | undefined;
 
 watch(
 	() => [session.value?.roundIndex, session.value?.rounds[session.value.roundIndex]?.guess],
@@ -146,17 +153,42 @@ const isLastRound = computed(
 				session.value.roundIndex === challenge.value.churchIds.length - 1,
 		),
 );
-const distanceLabel = computed(() => {
-	if (!revealResult.value) return "";
-	if (revealResult.value.distanceKm < 1) {
-		return `${Math.round(revealResult.value.distanceKm * 1000).toLocaleString("nl-NL")} meter`;
-	}
-	return `${new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(revealResult.value.distanceKm)} km`;
+const distanceLabel = computed(() => revealResult.value ? formatRevealDistance(revealResult.value.distanceKm) : "");
+const resultAnnouncement = computed(() => {
+	const result = revealResult.value;
+	if (!result || session.value?.state !== "revealing") return "";
+	return `${result.churchName}, ${result.location}. ${distanceLabel.value} tussen jouw gok en de kerk. ${result.score.toLocaleString("nl-NL")} punten. ${revealFeedback(result.distanceKm)}`;
 });
 
-function submitGuess(): void {
+watch(
+	() => [session.value?.state, revealResult.value?.score] as const,
+	([state, score]) => {
+		if (scoreFrame !== undefined) cancelAnimationFrame(scoreFrame);
+		scoreFrame = undefined;
+		if (state !== "revealing" || score === undefined) {
+			displayedScore.value = 0;
+			return;
+		}
+		if (!freshReveal.value || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			displayedScore.value = score;
+			return;
+		}
+		const start = performance.now();
+		const animate = (now: number) => {
+			const progress = Math.min((now - start) / 900, 1);
+			displayedScore.value = Math.round(score * (1 - (1 - progress) ** 3));
+			if (progress < 1) scoreFrame = requestAnimationFrame(animate);
+			else scoreFrame = undefined;
+		};
+		scoreFrame = requestAnimationFrame(animate);
+	},
+);
+
+async function submitGuess(): Promise<void> {
 	if (!selectedGuess.value) return;
-	void confirmGuess(selectedGuess.value);
+	freshReveal.value = true;
+	await confirmGuess(selectedGuess.value);
+	if (session.value?.state !== "revealing") freshReveal.value = false;
 }
 
 function updateSelectedGuess(coordinates: Coordinates | null): void {
@@ -166,6 +198,7 @@ function updateSelectedGuess(coordinates: Coordinates | null): void {
 
 async function advance(): Promise<void> {
 	await continueGame();
+	if (session.value?.state !== "revealing") freshReveal.value = false;
 	if (session.value?.state === "completed") {
 		void navigateTo("/resultaat");
 	} else if (session.value?.state === "guessing") {
@@ -177,4 +210,5 @@ onMounted(async () => {
 	await startGame();
 	if (session.value?.state === "completed") void navigateTo("/resultaat");
 });
+onUnmounted(() => { if (scoreFrame !== undefined) cancelAnimationFrame(scoreFrame); });
 </script>
