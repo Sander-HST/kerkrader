@@ -151,7 +151,9 @@ node tools/cartography/verify-archive.mjs \
   --manifest data/cartography/netherlands.manifest.json
 ```
 
-The validator checks the PMTiles v3 header, internal directories and tile ranges, metadata/schema version, bounds, zoom range, declared layers, compressed tile-size budget, and sample tiles at z11 across all twelve provincial capitals, Texel, Terschelling, Schiermonnikoog, the Zeeland coast, and rural Friesland. At z16 it requires a closed church polygon plus named church, place, and street features at the Utrecht Dom Church sample. These checks are templates until run against the full archive.
+The validator checks the PMTiles v3 header, internal directories and tile ranges, metadata/schema version, bounds, zoom range, declared layers, and sample tiles at z11 across all twelve provincial capitals, Texel, Terschelling, Schiermonnikoog, the Zeeland coast, and rural Friesland. At z16 it requires a closed church polygon plus named church, place, and street features at the Utrecht Dom Church sample. These checks are templates until run against the full archive.
+
+The 512 KiB `max_tile_bytes` value is a performance target, not a PMTiles validity limit. Tiles larger than the target generate a warning, but do not stop structural or geographic validation. The result reports exact p50/p95/p99 and maximum compressed sizes, the target-exceeding count and percentage overall and by zoom, and the ten largest tile locations (`zoom`, `x`, `y`, longitude, and latitude). Counts and percentiles are over addressed tile IDs; a run-length directory entry contributes its compressed size once for each tile ID it addresses.
 
 Archive verification streams the checksum and reads directory, metadata, and sample-tile ranges instead of loading the complete archive. It follows the [PMTiles v3 specification](https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md). An official PMTiles reader was considered, but its tile-lookup API does not provide the full directory traversal and per-tile size checks required here; keeping this standalone also avoids adding a runtime dependency to the application. Unknown compression is rejected. Zstandard-compressed archives require a Node.js release with `zstdDecompressSync` support.
 
@@ -172,5 +174,5 @@ Display “© OpenStreetMap contributors” with a link to <https://www.openstre
 ## Current evidence and remaining work
 
 - Reported by the user: the national build completed with the timings and artifact size above. The previous validator failed before validating it.
-- Not verified: national archive layer/sample validation, peak resources and compressed tile sizes, and HTTP range requests against the national archive.
-- The current runner could not resolve `download.geofabrik.de`, so it could not fetch the national input. The host build wrapper also requires Java 25+ while the host provides Java 17; the pinned v0.12.0 container was available for profile verification only. Run the complete build and range smoke test when the dated source and a suitable build environment are available.
+- Not verified: national archive layer/sample validation, peak resources and compressed tile-size distribution, and HTTP range requests against the national archive. Run the standalone validation command above against the existing archive and manifest; regeneration is not needed to validate them.
+- National generation metrics reported by the user: 3m43s elapsed, 20m38s CPU time, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. These are reported measurements, not independently measured here. No national archive was available in this environment, so its tile-size distribution and successful validation remain pending.
