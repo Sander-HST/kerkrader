@@ -189,6 +189,6 @@ Display “© OpenStreetMap contributors” with a link to <https://www.openstre
 
 ## Current evidence and remaining work
 
-- Reported by the user: the national build completed with the timings and artifact size above. The previous validator failed before validating it.
-- Not verified: national archive layer/sample validation, peak resources and compressed tile-size distribution, and HTTP range requests against the national archive. Run the standalone validation command above against the existing archive and manifest; regeneration is not needed to validate them.
-- National generation metrics reported by the user: 3m43s elapsed, 20m38s CPU time, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. These are reported measurements, not independently measured here. No national archive was available in this environment, so its tile-size distribution and successful validation remain pending.
+- Confirmed by the maintainer: the existing full Netherlands archive passed the repository's archive/schema/coverage validation, and its local HTTP range test returned `206 Partial Content` for bytes `0-126` with the expected `Content-Range` and archive bytes. This task did not independently rerun those checks because the ignored national archive was not present in this workspace.
+- The confirmed generation measurements are 3m43s elapsed, 20m38s CPU time, 5.5 average CPU cores, 1.9 GB archive, 650,496 tiles, 12 GB Docker memory limit, and 8 GB Java heap. The national tile-size percentile/oversized-tile report and peak RAM/disk measurements are not recorded here.
+- Production CloudFront range retrieval, active-pointer behavior, Terraform apply, and production publication remain unverified and require separate authorization.

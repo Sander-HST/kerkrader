@@ -62,6 +62,12 @@ Review the plan; live provisioning requires explicit approval, successful domain
 
 The local fixture scripts deliberately reject non-loopback endpoints. Do not repoint them at AWS. Use a separately authorized operator to import at least five reviewed, enabled church records into the output `churches_table_name` using DynamoDB's API/CLI (e.g. conditional PutItem for new items). Never store credentials, the actual daily answer catalog, or player records in Git. For optional photographs, use the media upload process in [Development](DEVELOPMENT.md). The deploy role cannot write church data or media objects; the Lambda role reads the church catalog and writes only game-session records. Production content, media rights and map provider terms must be reviewed before launch.
 
+## Independent Netherlands map publication
+
+The nationwide OSM map has a separate manual workflow, private S3 bucket, and OIDC publisher role. The normal frontend deployment still synchronizes only to `site_bucket_name`; its `--delete` operation cannot target map archives or church media. Configure the `map-publishing` GitHub environment with required reviewers and protected-branch restrictions, and set `AWS_MAP_PUBLISH_ROLE_ARN`, `MAP_BUCKET_NAME`, and `MAP_PUBLIC_BASE_URL` as environment variables. Terraform outputs the map bucket and publisher role names after an authorized infrastructure apply. Do not copy AWS access keys into GitHub.
+
+Run **Generate and publish Netherlands map** from a protected branch with `publish=false` for validation only. To publish, explicitly set `publish=true` and approve the protected environment. A separate `rollback_version` dispatch restores a retained, compatible archive after the same approval, full archive validation, and CDN range check. See [Cartography](CARTOGRAPHY.md) for exact workflow inputs, manifest schemas, operational costs, retention, attribution, and smoke-check expectations. Production has not been published or smoke-tested by this repository change.
+
 ## Verification
 
 Run the repository validation workflow and use `terraform fmt -check -recursive infra`, `terraform -chdir=infra init -backend=false -input=false`, and `terraform -chdir=infra validate` for offline/backend-free configuration checks. The release guard is independently testable with `bash tests/verify-release.test.sh`. Live AWS permissions, DNS, provisioning and gameplay still need verification.

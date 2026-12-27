@@ -43,6 +43,6 @@ Church records store media as relative `media/churches/{opaque-uuid}/original.we
 
 The production Lambda role currently has no S3 permissions. The infrastructure owner must add only `s3:PutObject` and `s3:DeleteObject` for `media/churches/*` in the private media bucket, and forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached CloudFront `/api/*` behavior. `Content-Type`, cookies, query strings, and `Origin` are already forwarded. The upload is same-origin, so no MinIO/S3 browser CORS is required. Do not log request bodies, the photo metadata header, credentials, or object keys.
 
-Daily challenge publication/scheduling and A3 usage analytics remain separate. Do not expose unrevealed answers or trust client-supplied scores or game state.
+The protected admin challenge workflow stores versioned date-keyed drafts and immutable published snapshots in the configured `daily-challenges` table. Public gameplay resolves the current Amsterdam date from the published snapshot and keeps answers server-side; missing dates use the transitional deterministic rotation documented in [Architecture](../docs/ARCHITECTURE.md). Church usage counts and latest dates are based on published schedules, not player activity. Production table provisioning and scoped Lambda permissions remain infrastructure-owner work.
 
 For local database setup and tests, see [Development](../docs/DEVELOPMENT.md). See the [root README](../README.md) for the project overview and [backend agent guidance](AGENTS.md) for implementation conventions.

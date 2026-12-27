@@ -49,6 +49,10 @@ export default defineNuxtConfig({
 			process.env.NUXT_DYNAMODB_SESSIONS_TABLE ||
 			process.env.DYNAMODB_SESSIONS_TABLE ||
 			"game-sessions",
+		dynamodbChallengesTable:
+			process.env.NUXT_DYNAMODB_CHALLENGES_TABLE ||
+			process.env.DYNAMODB_CHALLENGES_TABLE ||
+			"daily-challenges",
 		mediaBucket: process.env.NUXT_MEDIA_BUCKET || "",
 		mediaEndpoint: process.env.NUXT_MEDIA_ENDPOINT || "",
 		mediaUseLocal: process.env.NUXT_MEDIA_USE_LOCAL === "true",
@@ -67,7 +71,7 @@ export default defineNuxtConfig({
 		},
 		prerender: {
 			ignore: ["/api/"],
-			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen"],
+			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen", "/admin/uitdagingen"],
 		},
 	},
 });

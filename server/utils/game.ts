@@ -3,8 +3,10 @@ import type { H3Event } from "h3";
 import { getAmsterdamDate } from "../../app/game/dailyDate";
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../../app/game/geometry";
 import type { ChurchPrompt, Coordinates, DailyChallenge, GameResult, GameSession } from "../../app/game/models";
-import { getActiveChurches, getChurchById, type Church } from "../repositories/churches";
+import { getChallenge } from "../repositories/challenges";
+import { getActiveChurches, getChurchById } from "../repositories/churches";
 import { createGame, getGame, updateGame, type ChurchSnapshot, type StoredGame } from "../repositories/game-sessions";
+import { publishedChurchSnapshots } from "./challenge-management";
 
 const COOKIE = "kerkrader_session";
 const SESSION_SECONDS = 2 * 24 * 60 * 60;
@@ -13,7 +15,7 @@ export function clearGameCookie(event: H3Event): void {
 	deleteCookie(event, COOKIE, { path: "/" });
 }
 
-function gameChurchSnapshot(church: Church): ChurchSnapshot {
+function gameChurchSnapshot(church: ChurchSnapshot): ChurchSnapshot {
 	return {
 		id: church.id,
 		name: church.name,
@@ -25,17 +27,31 @@ function gameChurchSnapshot(church: Church): ChurchSnapshot {
 	};
 }
 
-function prompt(church: Pick<Church, "clue" | "mediaKey">, index: number): ChurchPrompt {
+function prompt(church: Pick<ChurchSnapshot, "clue" | "mediaKey">, index: number): ChurchPrompt {
 	return { id: `round-${index + 1}`, clue: church.clue, mediaKey: church.mediaKey };
 }
 
-export async function daily(event: H3Event): Promise<{ challenge: DailyChallenge; churches: Church[]; prompts: ChurchPrompt[] }> {
+export async function daily(event: H3Event): Promise<{ challenge: DailyChallenge; churches: ChurchSnapshot[]; prompts: ChurchPrompt[] }> {
 	const date = getAmsterdamDate();
+	const storedChallenge = await getChallenge(date, event);
+	if (storedChallenge?.status === "published") {
+		const churches = publishedChurchSnapshots(storedChallenge);
+		const prompts = churches.map(prompt);
+		return {
+			challenge: { id: `kerkrader-${date}`, date, churchIds: prompts.map((item) => item.id) },
+			churches,
+			prompts,
+		};
+	}
 	const churches = (await getActiveChurches(event)).sort((a, b) => a.id.localeCompare(b.id, "en"));
-	if (churches.length < 5) throw createError({ statusCode: 503, statusMessage: "Not enough active churches." });
+	if (churches.length < 5) {
+		throw createError({ statusCode: 503, statusMessage: "Er zijn nog niet genoeg beschikbare kerken voor deze uitdaging. Neem contact op met de beheerder." });
+	}
 	const [year, month, day] = date.split("-").map(Number);
 	const offset = Math.floor(Date.UTC(year!, month! - 1, day!) / 86_400_000) % churches.length;
-	const selected = [...churches.slice(offset), ...churches.slice(0, offset)].slice(0, 5);
+	const selected = [...churches.slice(offset), ...churches.slice(0, offset)]
+		.slice(0, 5)
+		.map(gameChurchSnapshot);
 	const prompts = selected.map(prompt);
 	return { challenge: { id: `kerkrader-${date}`, date, churchIds: prompts.map((item) => item.id) }, churches: selected, prompts };
 }

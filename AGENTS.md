@@ -25,7 +25,7 @@ Read [Architecture](docs/ARCHITECTURE.md) for boundaries and implementation stat
 
 ## Development and validation
 
-Prerequisite: Node.js 22.22.3+ within Node 22, 24.15.0+ within Node 24, or Node 26+, and npm. See [Development](docs/DEVELOPMENT.md) for DynamoDB Local setup.
+Use the exact Node.js and npm versions in `package.json` (`engines`): Node.js 22.24.0 and npm 10.9.9. CI and the Copilot setup use the same Node pin and verify both versions. See [Development](docs/DEVELOPMENT.md) for setup and DynamoDB Local.
 
 ```powershell
 npm ci
@@ -36,7 +36,9 @@ npm test
 npm run build
 ```
 
-`npm test` includes DynamoDB Local integration tests and needs DynamoDB Local running. Use `npm run test:game` for game-logic tests without Docker. Deployment builds and safe Terraform validation are documented in [Development](docs/DEVELOPMENT.md).
+`npm test` includes integration tests and needs DynamoDB Local and MinIO running. Use `npm run test:game` for game-logic tests without Docker. Deployment builds and safe Terraform validation are documented in [Development](docs/DEVELOPMENT.md).
+
+Run `npm run check:toolchain` before dependency work; use `npm ci` for clean installs. Never regenerate an unchanged lockfile. For intentional dependency changes, use the pinned toolchain, review the lockfile diff, and verify a clean `npm ci` leaves it unchanged. Parallel agents must coordinate dependency changes: reconcile stale branches with current main and preserve both sets of intended manifest changes, rather than accepting a stale conflicting lockfile. Follow the [dependency update and reconciliation procedure](docs/DEVELOPMENT.md#dependency-updates-and-branch-reconciliation).
 
 ## Boundaries and conventions
 

@@ -7,10 +7,10 @@ import {
 	UpdateTimeToLiveCommand,
 	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { churchesTable, client, sessionsTable } from "./local-dynamodb.mjs";
+import { challengesTable, churchesTable, client, sessionsTable } from "./local-dynamodb.mjs";
 
 try {
-	for (const tableName of [churchesTable, sessionsTable]) {
+	for (const tableName of [churchesTable, sessionsTable, challengesTable]) {
 		let tableExists = false;
 		for (let attempt = 1; attempt <= 30; attempt += 1) {
 			try {
