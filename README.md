@@ -4,7 +4,7 @@
 
 Kerkrader.nl turns church architecture and geography into a five-round guessing game. Read a clue, study the church image, and place a pin on a satellite map. Each reveal shows the real location, your distance from it, and points earned. Finish the challenge and share your score without spoiling the answers.
 
-> **Project status:** Local gameplay uses Nitro and DynamoDB Local for authoritative sessions and scoring. Church images are placeholders and the five-record dataset repeats. Production infrastructure needs a sessions table and has not been deployed or verified.
+> **Project status:** Local gameplay uses Nitro and DynamoDB Local for authoritative sessions and scoring. Church images are placeholders and the five-record dataset repeats. Production infrastructure includes a sessions table in Terraform but has not been deployed or verified.
 
 ## The experience
 
@@ -21,7 +21,7 @@ The interface is in Dutch and designed for desktop and mobile, with a warm, unde
 - **Typed game boundary:** an asynchronous API-backed `GameProvider` separates Vue presentation from server game operations.
 - **Interactive map:** Leaflet displays configurable satellite imagery inside a client-only boundary, keeping the Nuxt application compatible with prerendering.
 - **Full-stack foundation:** Nuxt 4, Vue 3, TypeScript, and Nitro sit alongside a DynamoDB repository and local database integration tests.
-- **Serverless infrastructure:** Terraform defines a private S3 and CloudFront frontend, plus API Gateway, a Nitro Lambda, and on-demand DynamoDB. GitHub Actions uses AWS OIDC for the configured deployment workflow.
+- **Serverless infrastructure:** Terraform defines a private S3 and CloudFront frontend, plus API Gateway, a Nitro Lambda, and on-demand DynamoDB. GitHub Actions uses AWS OIDC for manual, versioned releases; see [Deployment](docs/DEPLOYMENT.md).
 
 The local seed data is not bundled into the browser; answers and scores come from the server. See [Architecture](docs/ARCHITECTURE.md) for production limitations.
 

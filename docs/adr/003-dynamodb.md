@@ -18,4 +18,4 @@ Use DynamoDB on-demand for the configured AWS table and DynamoDB Local for local
 
 - Local and production endpoints are selected through runtime configuration.
 - Local credentials are development-only; production access must use the Lambda role.
-- The current table and repository cover church records only, not a complete game/session persistence model.
+- The church catalog and authoritative sessions are separate tables; session items have an expiresAt TTL attribute. Production provisioning is unverified.

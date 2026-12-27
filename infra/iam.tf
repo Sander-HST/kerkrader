@@ -23,8 +23,14 @@ data "aws_iam_policy_document" "lambda_runtime" {
 
   statement {
     sid       = "AccessChurchesTable"
-    actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem"]
+    actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:Scan"]
     resources = [aws_dynamodb_table.churches.arn]
+  }
+
+  statement {
+    sid       = "AccessGameSessionsTable"
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.sessions.arn]
   }
 }
 
@@ -52,7 +58,7 @@ data "aws_iam_policy_document" "github_assume_role" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:${var.github_deployment_environment}"]
+      values   = [var.github_oidc_subject]
     }
   }
 }
@@ -95,17 +101,20 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
-    sid = "ManageChurchesTable"
+    sid = "ManageGameTables"
     actions = [
       "dynamodb:CreateTable",
       "dynamodb:DeleteTable",
       "dynamodb:DescribeTable",
+      "dynamodb:DescribeTimeToLive",
+      "dynamodb:DescribeContinuousBackups",
       "dynamodb:ListTagsOfResource",
       "dynamodb:TagResource",
       "dynamodb:UntagResource",
       "dynamodb:UpdateTable",
+      "dynamodb:UpdateTimeToLive",
     ]
-    resources = [aws_dynamodb_table.churches.arn]
+    resources = [aws_dynamodb_table.churches.arn, aws_dynamodb_table.sessions.arn]
   }
 
   statement {
@@ -268,16 +277,21 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
-    sid = "LockAndUpdateTerraformState"
-    actions = [
-      "s3:DeleteObject",
-      "s3:GetObject",
-      "s3:PutObject",
-    ]
-    resources = [
-      "arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate",
-      "arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate.tflock",
-    ]
+    sid       = "ReadAndUpdateTerraformState"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate"]
+  }
+
+  statement {
+    sid       = "LockTerraformState"
+    actions   = ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/terraform.tfstate.tflock"]
+  }
+
+  statement {
+    sid       = "TransferPrivateDeploymentBundles"
+    actions   = ["s3:DeleteObject", "s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]
+    resources = ["arn:aws:s3:::${var.terraform_state_bucket}/kerkrader/production/deployments/*"]
   }
 
   statement {
