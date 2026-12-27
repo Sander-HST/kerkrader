@@ -64,8 +64,8 @@
 							dash-array="7 8"
 							:class-name="animateReveal ? 'game-map__reveal-line game-map__reveal-line--animated' : 'game-map__reveal-line'"
 						>
-							<LTooltip :permanent="true" direction="top" :offset="[0, -12]" class-name="game-map__distance">
-								<span aria-hidden="true">{{ formatRevealDistance(result.distanceKm) }}</span>
+							<LTooltip :options="{ permanent: true, direction: 'top', offset: [0, result.distanceKm < 1 ? -56 : -12], className: 'game-map__distance' }">
+								{{ formatRevealDistance(result.distanceKm) }}
 							</LTooltip>
 						</LPolyline>
 					</template>
