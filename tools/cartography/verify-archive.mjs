@@ -104,7 +104,7 @@ function decompress(bytes, compression, description) {
   fail(`Unsupported compression ${compression} for ${description}`);
 }
 
-function readVarint(bytes, state) {
+function readVarint(bytes, state, allowLarge = false) {
   let value = 0;
   let multiplier = 1;
   for (let index = 0; index < 10; index += 1) {
@@ -113,7 +113,10 @@ function readVarint(bytes, state) {
     state.offset += 1;
     value += (next & 0x7f) * multiplier;
     if (next < 0x80) {
-      if (!Number.isSafeInteger(value)) fail('PMTiles directory varint exceeds the safe integer range');
+      if (!Number.isSafeInteger(value)) {
+        if (allowLarge) return null;
+        fail('PMTiles directory varint exceeds the safe integer range');
+      }
       return value;
     }
     multiplier *= 128;
@@ -124,7 +127,9 @@ function readVarint(bytes, state) {
 function readDirectory(bytes) {
   const state = { offset: 0 };
   const count = readVarint(bytes, state);
-  if (count === 0 || count > 20_000_000) fail('Invalid PMTiles directory size');
+  if (count === 0 || count > Math.floor((bytes.length - state.offset) / 4)) {
+    fail('Invalid PMTiles directory size');
+  }
   const tileIds = [];
   const runLengths = [];
   const lengths = [];
@@ -197,7 +202,7 @@ function protobufFields(bytes) {
     const field = tag >> 3;
     const wire = tag & 7;
     if (wire === 0) {
-      fields.push({ field, wire, value: readVarint(bytes, state) });
+      fields.push({ field, wire, value: readVarint(bytes, state, true) });
     } else if (wire === 2) {
       const length = readVarint(bytes, state);
       if (length > bytes.length - state.offset) fail('Truncated vector tile protobuf');
@@ -366,17 +371,21 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
   let directoryEntryCount = 0;
   let maxTileBytes = 0;
 
-  async function inspectDirectory(directoryBytes, directoryBase) {
+  async function inspectDirectory(directoryBytes, directoryBase, lower = 0, upper = Infinity, depth = 0) {
+    if (depth > 32) fail('PMTiles directory nesting is too deep');
     const directoryKey = `${directoryBase}:${directoryBytes.length}`;
     if (visitedDirectories.has(directoryKey)) fail('Cyclic or duplicate PMTiles directory reference');
     visitedDirectories.add(directoryKey);
     const entries = readDirectory(decompress(directoryBytes, header.internalCompression, 'PMTiles directory'));
+    if (depth && entries[0].id !== lower) fail('PMTiles leaf directory starts at an unexpected tile ID');
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
-      if (entry.length < 1) fail('PMTiles directory entry length must be positive');
-      if (entry.runLength && index + 1 < entries.length && entry.id + entry.runLength > entries[index + 1].id) {
-        fail('Overlapping PMTiles directory tile IDs');
+      const nextId = entries[index + 1]?.id ?? upper;
+      if (entry.id < lower || entry.id >= upper || nextId > upper ||
+          (entry.runLength && entry.id + entry.runLength > nextId)) {
+        fail('PMTiles directory tile IDs are outside their parent range');
       }
+      if (entry.length < 1) fail('PMTiles directory entry length must be positive');
       if (entry.runLength === 0) {
           if (entry.offset + entry.length > header.leafDirectoryLength) {
             fail('PMTiles leaf directory pointer is outside the leaf section');
@@ -387,7 +396,7 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
             entry.length,
             'PMTiles leaf directory'
           );
-          await inspectDirectory(leaf, header.leafDirectoryOffset + entry.offset);
+          await inspectDirectory(leaf, header.leafDirectoryOffset + entry.offset, entry.id, nextId, depth + 1);
         continue;
       }
       directoryEntryCount += 1;

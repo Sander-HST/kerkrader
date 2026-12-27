@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -124,10 +124,12 @@ function writeHeader(tiles, root, metadata, tileDataOffset) {
   return header;
 }
 
-async function makeArchive(directory, { reorder = false, compression = 'gzip', leaf = false } = {}) {
+async function makeArchive(directory, { reorder = false, compression = 'gzip', tileCompression = 'gzip', leaf = false } = {}) {
   const ids = new Set(CONTRACT.sample_tiles.map((sample) => tileForCoordinate(sample).id));
-  const tiles = [...ids].sort((a, b) => a - b).map((id) => ({ id, bytes: gzipSync(makeVectorTile()) }));
-  const compress = compression === 'brotli' ? brotliCompressSync : gzipSync;
+  const compress = compression === 'brotli' ? brotliCompressSync : compression === 'none' ? (bytes) => bytes : gzipSync;
+  const compressTile = tileCompression === 'brotli' ? brotliCompressSync
+    : tileCompression === 'none' ? (bytes) => bytes : gzipSync;
+  const tiles = [...ids].sort((a, b) => a - b).map((id) => ({ id, bytes: compressTile(makeVectorTile()) }));
   const leafBytes = leaf ? compress(encodeDirectory(tiles)) : Buffer.alloc(0);
   const root = compress(leaf ? encodeDirectory([{ id: tiles[0].id, bytes: leafBytes, runLength: 0, offset: 0 }]) : encodeDirectory(tiles));
   const metadata = compress(Buffer.from(JSON.stringify({
@@ -144,7 +146,8 @@ async function makeArchive(directory, { reorder = false, compression = 'gzip', l
   header.writeBigUInt64LE(BigInt(metadataOffset), 24);
   header.writeBigUInt64LE(BigInt(leafOffset), 40);
   header.writeBigUInt64LE(BigInt(leafBytes.length), 48);
-  header[97] = compression === 'brotli' ? 3 : 2;
+  header[97] = compression === 'brotli' ? 3 : compression === 'none' ? 1 : 2;
+  header[98] = tileCompression === 'brotli' ? 3 : tileCompression === 'none' ? 1 : 2;
   const archive = Buffer.concat(reorder
     ? [header, root, tileData, metadata, leafBytes]
     : [header, root, metadata, leafBytes, tileData]);
@@ -166,13 +169,51 @@ async function makeArchive(directory, { reorder = false, compression = 'gzip', l
 test('accepts relocated sections and compressed leaf directories', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-layout-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const compression of ['gzip', 'brotli']) {
-    const fixture = await makeArchive(directory, { reorder: true, compression, leaf: true });
+  for (const compression of ['none', 'gzip', 'brotli']) {
+    const fixture = await makeArchive(directory, { reorder: true, compression, tileCompression: compression, leaf: true });
     const result = await validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH);
     assert.deepEqual(result.bounds, CONTRACT.bounds);
   }
 });
 
+test('rejects unknown compression and permits unknown optional counts', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-compression-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  fixture.archive[97] = 0;
+  await writeFile(fixture.archivePath, fixture.archive);
+  const manifest = JSON.parse(await readFile(fixture.manifestPath, 'utf8'));
+  manifest.artifact.sha256 = createHash('sha256').update(fixture.archive).digest('hex');
+  await writeFile(fixture.manifestPath, JSON.stringify(manifest));
+  await assert.rejects(validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH), /Unsupported compression 0/);
+
+  const valid = await makeArchive(directory);
+  valid.archive.fill(0, 72, 96);
+  await writeFile(valid.archivePath, valid.archive);
+  manifest.artifact.sha256 = createHash('sha256').update(valid.archive).digest('hex');
+  await writeFile(valid.manifestPath, JSON.stringify(manifest));
+  await validateArchive(valid.archivePath, valid.manifestPath, CONTRACT_PATH);
+});
+
+test('tile ID matches the published PMTiles v3 example', () => {
+  const z = 12;
+  const lon = ((3423.5 / 2 ** z) * 360) - 180;
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * 1763.5 / 2 ** z))) * 180 / Math.PI;
+  assert.equal(tileForCoordinate({ lon, lat, zoom: z }).id, 19078479);
+});
+
+test('PowerShell bounds use invariant decimal separators', async (t) => {
+  const available = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
+  if (available.error?.code === 'ENOENT') return t.skip('PowerShell is not installed');
+  assert.equal(available.status, 0, available.stderr);
+  const script = await readFile(path.join(ROOT, 'tools/cartography/build.ps1'), 'utf8');
+  const match = script.match(/"--bounds=\$\(\(([\s\S]*?)\) -join ','\)"/);
+  assert.ok(match, 'bounds serialization exists in the build script');
+  const command = `[System.Threading.Thread]::CurrentThread.CurrentCulture = 'nl-NL'; $contract = Get-Content -Raw -LiteralPath '${CONTRACT_PATH.replaceAll("'", "''")}' | ConvertFrom-Json; ((${match[1]}) -join ',')`;
+  const result = spawnSync('pwsh', ['-NoProfile', '-Command', command], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '3.2,50.7,7.3,53.7');
+});
 test('rejects overlapping and out-of-file section ranges', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-invalid-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -191,6 +232,18 @@ test('cartography profile declares every documented contract layer', async () =>
   assert.match(profile, new RegExp(`^version: ${CONTRACT.schema_version.replaceAll('.', '\\.')}$`, 'm'));
   const regionalSamples = CONTRACT.sample_tiles.slice(0, 17);
   assert.equal(new Set(regionalSamples.map((sample) => tileForCoordinate(sample).id)).size, regionalSamples.length);
+});
+
+test('rejects tile data references outside the declared tile data section', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-tile-range-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  fixture.archive.writeBigUInt64LE(1n, 64);
+  await writeFile(fixture.archivePath, fixture.archive);
+  const manifest = JSON.parse(await readFile(fixture.manifestPath, 'utf8'));
+  manifest.artifact.sha256 = createHash('sha256').update(fixture.archive).digest('hex');
+  await writeFile(fixture.manifestPath, JSON.stringify(manifest));
+  await assert.rejects(validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH), /Invalid tile data range/);
 });
 
 test('validates PMTiles metadata, full sample coverage, and high-zoom church features', async (t) => {

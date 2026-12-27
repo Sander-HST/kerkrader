@@ -2,7 +2,7 @@
 
 The isolated toolchain in `tools/cartography/` builds one PMTiles archive from a dated Geofabrik Netherlands OSM PBF and OSM water polygons. It does not use the private church catalog, daily challenge data, an online tile server, or the frontend build. `data/cartography/` is ignored by Git; keep source extracts, temporary data, and generated archives there or elsewhere outside tracked/app assets.
 
-This is a build foundation, not a verified national deliverable. The full Netherlands build has not yet been run, so national runtime, peak resource use, archive size, and actual tile-size distributions remain unmeasured. The initial native-zoom target of 16 is provisional pending review of the full-build validation metrics.
+The user reports a completed full Netherlands generation on Windows: **3m43s elapsed**, **20m38s CPU time**, **5.5 average CPU cores**, **1.9 GB archive**, and **650,496 tiles**, using a **12 GB Docker memory limit** and **8 GB Java heap**. These are user-reported generation results, not independently verified archive measurements. Peak memory/disk use and compressed tile-size distributions remain unmeasured. National archive validation and range access are pending; the z16 native maximum remains provisional until those checks pass.
 
 ## Inputs and reproducible build
 
@@ -53,11 +53,11 @@ Example using a previously downloaded PBF without copying or renaming it:
   -JavaHeap 8g
 ```
 
-`build.ps1` pulls the immutable image digest above, verifies all schema examples inside it, runs Planetiler `generate-custom` at the full Netherlands bounds `3.2,50.7,7.3,53.7` with z0–16 and offline source resolution, and runs the local PMTiles validator on the output. The pinned image was tested here: its `verify` command passed all six profile examples and its CLI accepted the custom-generation options through source resolution; the probe stopped at intentionally missing fixture paths. The image does **not** provide the `check` subcommand (`check --help` returns “unknown profile or command”); archive checks therefore use the repository's PMTiles/MVT validator instead. A full PMTiles build with a national PBF has not been run here, so acceptance remains unverified.
+`build.ps1` pulls the immutable image digest above, verifies all schema examples inside it, runs Planetiler `generate-custom` at the full Netherlands bounds `3.2,50.7,7.3,53.7` with z0–16 and offline source resolution, and runs the local PMTiles validator on the output. The pinned image was tested here: its `verify` command passed all six profile examples and its CLI accepted the custom-generation options through source resolution; the probe stopped at intentionally missing fixture paths. The image does **not** provide the `check` subcommand (`check --help` returns “unknown profile or command”); archive checks therefore use the repository's PMTiles/MVT validator instead. A national build was reported by the user; its acceptance remains unverified.
 
 ### Windows PowerShell: validate and serve
 
-The build command validates automatically. To rerun validation explicitly:
+The build command validates automatically. To validate an existing archive and manifest independently, **without regenerating**, run from the repository root (replace the paths if needed):
 
 ```powershell
 node .\tools\cartography\verify-archive.mjs `
@@ -104,7 +104,7 @@ node tools/cartography/build.mjs \
 
 Replace `OSM_VERSION` and `OSM_DATE` with the same selected snapshot date (`YYMMDD` and `20YY-MM-DD`), and replace the water date with its download date. The wrapper requires the PBF filename to match that dated Geofabrik snapshot, and the manifest records the corresponding dated URL. For a subsequent build, retain the exact input files and manifest; pass `--osm-sha256` and `--water-sha256` with the recorded hashes to reject changed inputs. The wrapper records input hashes and sizes, source dates and URLs, the profile hash, Planetiler version/JAR hash, requested bounds/zoom, elapsed time, available disk before the run, observed peak Java RSS (Linux `/proc`), observed temporary-directory size, archive hash/size, and the archive validation summary. Peak temporary disk excludes input files and the final archive. Generated source and output files are not committed.
 
-**Resource guidance is an estimate, not a measured Netherlands result.** Planetiler's upstream planning guidance is to reserve at least 1 GB plus 5–10 times the PBF size in disk and free RAM of at least half the PBF size. Also allow room for the water polygons, retained inputs, the archive, and operating-system headroom. The Windows script defaults to a Docker memory cap of 12 GB and a Java heap of 8 GB; configure Docker Desktop with at least the selected container limit and adjust `-DockerMemoryLimit` and `-JavaHeap` to available RAM. Keep the working/temp data on local SSD. The Windows manifest records elapsed time, configured limits, and input/output sizes but does not measure container peak RSS or peak temp disk; the Linux wrapper records its host-observed peak process RSS and temp directory size. No nationwide runtime, peak memory/disk, artifact size, or representative compressed tile measurements are available yet.
+**Resource planning guidance is an estimate**, distinct from the user-reported run above. Planetiler's upstream planning guidance is to reserve at least 1 GB plus 5–10 times the PBF size in disk and free RAM of at least half the PBF size. Also allow room for the water polygons, retained inputs, the archive, and operating-system headroom. The Windows script defaults to a Docker memory cap of 12 GB and a Java heap of 8 GB; configure Docker Desktop with at least the selected container limit and adjust `-DockerMemoryLimit` and `-JavaHeap` to available RAM. Keep the working/temp data on local SSD. The Windows manifest records elapsed time, configured limits, and input/output sizes but does not measure container peak RSS or peak temp disk; the Linux wrapper records its host-observed peak process RSS and temp directory size.
 
 The build is limited to `3.2,50.7,7.3,53.7` (west,south,east,north), a rectangle covering the European Netherlands, including the Wadden sample locations and all twelve provinces. The global water-polygons input is clipped to these output bounds. Geofabrik's Netherlands PBF supplies OSM features; the profile does not promise an intentional cross-border buffer, and features may be cut at the extract edge. Caribbean Netherlands is outside the extent and is excluded. The boundary layer contains OSM administrative boundary geometry; it does not infer borders from the rectangle.
 
@@ -153,6 +153,8 @@ node tools/cartography/verify-archive.mjs \
 
 The validator checks the PMTiles v3 header, internal directories and tile ranges, metadata/schema version, bounds, zoom range, declared layers, compressed tile-size budget, and sample tiles at z11 across all twelve provincial capitals, Texel, Terschelling, Schiermonnikoog, the Zeeland coast, and rural Friesland. At z16 it requires a closed church polygon plus named church, place, and street features at the Utrecht Dom Church sample. These checks are templates until run against the full archive.
 
+Archive verification streams the checksum and reads directory, metadata, and sample-tile ranges instead of loading the complete archive. It follows the [PMTiles v3 specification](https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md). An official PMTiles reader was considered, but its tile-lookup API does not provide the full directory traversal and per-tile size checks required here; keeping this standalone also avoids adding a runtime dependency to the application. Unknown compression is rejected. Zstandard-compressed archives require a Node.js release with `zstdDecompressSync` support.
+
 Serve the actual archive locally with byte-range support:
 
 ```sh
@@ -169,6 +171,6 @@ Display “© OpenStreetMap contributors” with a link to <https://www.openstre
 
 ## Current evidence and remaining work
 
-- Verified in this repository: three fixture-based cartography tests and repository lint. Planetiler v0.12.0's `verify` passed all six profile examples in its pinned container.
-- Not verified: full Netherlands PBF generation, Planetiler `check` on a national artifact, actual archive layer/sample validation, national runtime/peak resources/tile sizes, and HTTP range requests against the national archive.
+- Reported by the user: the national build completed with the timings and artifact size above. The previous validator failed before validating it.
+- Not verified: national archive layer/sample validation, peak resources and compressed tile sizes, and HTTP range requests against the national archive.
 - The current runner could not resolve `download.geofabrik.de`, so it could not fetch the national input. The host build wrapper also requires Java 25+ while the host provides Java 17; the pinned v0.12.0 container was available for profile verification only. Run the complete build and range smoke test when the dated source and a suitable build environment are available.
