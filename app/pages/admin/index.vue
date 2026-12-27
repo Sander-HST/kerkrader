@@ -1,10 +1,20 @@
 <template>
 	<section aria-labelledby="admin-heading">
 		<h1 id="admin-heading">Beheerportaal</h1>
-		<p>Je bent aangemeld. Beheerfuncties worden hier beschikbaar.</p>
+		<p>Beheer de kerken die beschikbaar zijn voor toekomstige uitdagingen.</p>
+		<NuxtLink class="admin-link" to="/admin/kerken">Kerken beheren</NuxtLink>
 	</section>
 </template>
 
 <script setup lang="ts">
 definePageMeta({ layout: "admin" });
 </script>
+
+<style scoped>
+.admin-link {
+	display: inline-block;
+	margin-top: 1rem;
+	color: var(--app-primary);
+	font-weight: 700;
+}
+</style>

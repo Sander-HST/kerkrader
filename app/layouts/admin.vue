@@ -3,7 +3,8 @@
 		<header class="admin-header">
 			<NuxtLink class="admin-brand" to="/admin">Kerkrader.nl · Beheer</NuxtLink>
 			<nav v-if="identity" aria-label="Beheernavigatie" class="admin-nav">
-				<NuxtLink to="/admin" aria-current="page">Overzicht</NuxtLink>
+				<NuxtLink to="/admin" :aria-current="$route.path === '/admin' ? 'page' : undefined">Overzicht</NuxtLink>
+				<NuxtLink to="/admin/kerken" :aria-current="$route.path.startsWith('/admin/kerken') ? 'page' : undefined">Kerken</NuxtLink>
 				<span>{{ identity.email }}</span>
 				<button type="button" :disabled="loggingOut" @click="logout">
 					{{ loggingOut ? "Afmelden…" : "Afmelden" }}
@@ -25,7 +26,7 @@ interface AdminSessionResponse {
 }
 
 const identity = ref<AdminSessionResponse["identity"] | null>(null);
-const csrfToken = ref("");
+const csrfToken = useState("admin-csrf-token", () => "");
 const loading = ref(true);
 const loggingOut = ref(false);
 const router = useRouter();

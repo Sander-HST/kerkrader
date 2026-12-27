@@ -1,13 +1,20 @@
 import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import type { H3Event } from "h3";
 import type { GameSession } from "../../app/game/models";
+import type { Church } from "./churches";
 import { dynamoDbDocumentClient } from "../utils/dynamodb";
+
+export type ChurchSnapshot = Pick<
+	Church,
+	"id" | "name" | "location" | "coordinates" | "clue" | "historicalDescription" | "mediaKey"
+>;
 
 export interface StoredGame {
 	id: string;
 	version: number;
 	expiresAt: number;
 	churchIds: string[];
+	churchSnapshot?: ChurchSnapshot[];
 	session: GameSession;
 }
 

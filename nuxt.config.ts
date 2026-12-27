@@ -39,6 +39,10 @@ export default defineNuxtConfig({
 			process.env.DYNAMODB_SESSIONS_TABLE ||
 			"game-sessions",
 		mediaBucket: process.env.NUXT_MEDIA_BUCKET || "",
+		mediaEndpoint: process.env.NUXT_MEDIA_ENDPOINT || "",
+		mediaUseLocal: process.env.NUXT_MEDIA_USE_LOCAL === "true",
+		mediaAccessKey: process.env.NUXT_MEDIA_ACCESS_KEY || process.env.MINIO_ROOT_USER || "",
+		mediaSecretKey: process.env.NUXT_MEDIA_SECRET_KEY || process.env.MINIO_ROOT_PASSWORD || "",
 		public: {
 			mediaBaseUrl: process.env.NUXT_PUBLIC_MEDIA_BASE_URL || "/",
 			devGameResetEnabled: process.env.NUXT_PUBLIC_DEV_GAME_RESET_ENABLED === "true",
