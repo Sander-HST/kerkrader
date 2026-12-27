@@ -20,6 +20,8 @@ jobs:
               with:
                   node-version-file: package.json
                   cache: npm
+
+            - run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
             - run: npm run check:toolchain
             - run: node --test tests/toolchain.test.mjs
             - run: bash tests/verify-release.test.sh
