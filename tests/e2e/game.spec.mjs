@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { churches } from "../../scripts/church-seed-data.mjs";
 
-test("double-click never changes the draft between clicks", async ({ page }) => {
+test("single-click places immediately and double-click places and zooms", async ({ page }) => {
 	const tileFixture = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#d9d8cf"/></svg>';
 	await page.route("https://server.arcgisonline.com/**", (route) =>
 		route.fulfill({ status: 200, contentType: "image/svg+xml", body: tileFixture }),
@@ -15,65 +15,33 @@ test("double-click never changes the draft between clicks", async ({ page }) => 
 	await expect(map.locator(".leaflet-tile-loaded").first()).toBeVisible();
 	await map.scrollIntoViewIfNeeded();
 
-	async function exerciseDoubleClick(existingGuess) {
-		const box = await map.boundingBox();
-		if (!box) throw new Error("Map was not visible.");
-		const x = box.x + 250;
-		const y = box.y + 180;
-		const zoomLevel = () => map.locator(".leaflet-tile").evaluateAll((tiles) =>
-			Math.max(...tiles.map((tile) => Number(new URL(tile.src).pathname.split("/").at(-3)))),
-		);
-		const initialZoom = await zoomLevel();
-		const draft = await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"));
-		const markerStyle = existingGuess ? await marker.getAttribute("style") : null;
-		await page.evaluate(() => {
-			window.draftWrites = [];
-			const setItem = Storage.prototype.setItem;
-			const removeItem = Storage.prototype.removeItem;
-			Storage.prototype.setItem = function (key, value) {
-				if (key === "kerkrader.daily-draft.v2") window.draftWrites.push(value);
-				return setItem.call(this, key, value);
-			};
-			Storage.prototype.removeItem = function (key) {
-				if (key === "kerkrader.daily-draft.v2") window.draftWrites.push(null);
-				return removeItem.call(this, key);
-			};
-		});
-		await page.mouse.move(x, y);
-		await page.mouse.down({ clickCount: 1 });
-		await page.mouse.up({ clickCount: 1 });
-		await page.waitForTimeout(150);
-		await page.evaluate(() => new Promise(requestAnimationFrame));
-		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
-		if (existingGuess) await expect(marker).toHaveAttribute("style", markerStyle);
-		await expect(submit).toBeDisabled();
-		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
-		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
-		await page.mouse.down({ clickCount: 2 });
-		await page.waitForTimeout(450);
-		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
-		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
-		await page.mouse.up({ clickCount: 2 });
-		await expect.poll(zoomLevel).toBe(initialZoom + 1);
-		await page.waitForTimeout(800);
-		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
-		await expect(submit)[existingGuess ? "toBeEnabled" : "toBeDisabled"]();
-		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
-		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
-	}
-
-	await exerciseDoubleClick(false);
+	const zoomLevel = () => map.locator(".leaflet-tile").evaluateAll((tiles) =>
+		Math.max(...tiles.map((tile) => Number(new URL(tile.src).pathname.split("/").at(-3)))),
+	);
+	const initialZoom = await zoomLevel();
+	const mapPaneStyle = await map.locator(".leaflet-map-pane").getAttribute("style");
 	await map.click({ position: { x: 120, y: 180 } });
-	await expect(submit).toBeEnabled({ timeout: 2000 });
+	await expect(submit).toBeEnabled();
 	await expect(marker).toHaveCount(1);
-	await exerciseDoubleClick(true);
+	const firstGuess = JSON.parse(
+		await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2")),
+	).coordinates;
+	await expect(map.locator(".leaflet-map-pane")).toHaveAttribute("style", mapPaneStyle);
+
+	await map.dblclick({ position: { x: 300, y: 280 } });
+	await expect.poll(zoomLevel).toBe(initialZoom + 1);
+	await expect(marker).toHaveCount(1);
+	await expect(submit).toBeEnabled();
+	const secondGuess = JSON.parse(
+		await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2")),
+	).coordinates;
+	expect(secondGuess).not.toEqual(firstGuess);
 
 	await page.getByText("Alternatief: coördinaten invoeren").click();
 	await page.getByLabel("Breedtegraad").fill("52");
 	await page.getByLabel("Lengtegraad").fill("5");
 	await map.click({ position: { x: 120, y: 180 } });
 	await page.getByRole("button", { name: "Plaats marker" }).click();
-	await page.waitForTimeout(700);
 	expect(
 		JSON.parse(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).coordinates,
 	).toEqual({ lat: 52, lng: 5 });
@@ -118,8 +86,11 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await expect(page.getByLabel("Breedtegraad")).toBeHidden();
 			await expect(map).toHaveCount(1);
 			await map.dblclick({ position: { x: 280, y: 190 } });
-			await expect(submit).toBeDisabled();
-			await expect(map.locator(".game-map__guess-pin")).toHaveCount(0);
+			await expect(submit).toBeEnabled();
+			await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+			const guessAfterDoubleClick = await page.evaluate(() =>
+				localStorage.getItem("kerkrader.daily-draft.v2"),
+			);
 
 			const mapBox = await map.boundingBox();
 			if (!mapBox) throw new Error("Map was not visible.");
@@ -127,10 +98,12 @@ test("plays, restores, and replays the daily challenge", async ({ page }) => {
 			await page.mouse.down();
 			await page.mouse.move(mapBox.x + 150, mapBox.y + 150, { steps: 5 });
 			await page.mouse.up();
-			await expect(submit).toBeDisabled();
-			await expect(map.locator(".game-map__guess-pin")).toHaveCount(0);
+			await expect(submit).toBeEnabled();
+			await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+			await expect
+				.poll(() => page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2")))
+				.toBe(guessAfterDoubleClick);
 
-			await page.waitForTimeout(400);
 			const mapPaneStyle = await map.locator(".leaflet-map-pane").getAttribute("style");
 			await map.click({ position: { x: 200, y: 200 } });
 			await expect(submit).toBeEnabled();

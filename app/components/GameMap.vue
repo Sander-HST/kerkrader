@@ -18,7 +18,6 @@
 						markerZoomAnimation: true,
 					}"
 					@click="handleMapClick"
-					@dblclick="handleMapDoubleClick"
 					@ready="handleMapReady"
 				>
 					<LTileLayer
@@ -106,7 +105,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	guess: [coordinates: Coordinates | null];
-	pending: [value: boolean];
 }>();
 const latitudeInput = ref<string | number>("");
 const longitudeInput = ref<string | number>("");
@@ -145,7 +143,6 @@ watch(
 
 let mapInstance: MapInstance | null = null;
 let resizeObserver: ResizeObserver | null = null;
-let pendingClick: ReturnType<typeof setTimeout> | undefined;
 const activePointers = new Map<number, { x: number; y: number }>();
 let pointerMoved = false;
 let ignoreNextClick = false;
@@ -155,20 +152,8 @@ function handleMapReady(map: MapInstance): void {
 	map.invalidateSize({ pan: false });
 }
 
-function cancelPendingClick(): void {
-	if (pendingClick === undefined) return;
-	clearTimeout(pendingClick);
-	pendingClick = undefined;
-	emit("pending", false);
-}
-
-watch(() => [props.allowGuess, props.reveal] as const, ([allowGuess, reveal]) => {
-	if (!allowGuess || reveal) cancelPendingClick();
-});
-
 onMounted(() => {
 	if (!mapCanvas.value) return;
-	mapCanvas.value.addEventListener("mousedown", handleMouseDown, true);
 	mapCanvas.value.addEventListener("pointerdown", handlePointerDown, true);
 	mapCanvas.value.addEventListener("pointermove", handlePointerMove, true);
 	mapCanvas.value.addEventListener("pointerup", handlePointerEnd, true);
@@ -183,12 +168,10 @@ onMounted(() => {
 
 onUnmounted(() => {
 	resizeObserver?.disconnect();
-	mapCanvas.value?.removeEventListener("mousedown", handleMouseDown, true);
 	mapCanvas.value?.removeEventListener("pointerdown", handlePointerDown, true);
 	mapCanvas.value?.removeEventListener("pointermove", handlePointerMove, true);
 	mapCanvas.value?.removeEventListener("pointerup", handlePointerEnd, true);
 	mapCanvas.value?.removeEventListener("pointercancel", handlePointerEnd, true);
-	cancelPendingClick();
 });
 
 const validCoordinates = computed(() => {
@@ -207,30 +190,13 @@ const validCoordinates = computed(() => {
 
 function handleMapClick(event: {
 	latlng?: { lat: number; lng: number };
-	originalEvent?: { detail?: number };
 }): void {
 	if (!props.allowGuess || props.reveal || !event.latlng) return;
 	if (ignoreNextClick) {
 		ignoreNextClick = false;
 		return;
 	}
-	cancelPendingClick();
-	if ((event.originalEvent?.detail ?? 0) > 1) return;
-	const coordinates = { lat: event.latlng.lat, lng: event.latlng.lng };
-	pendingClick = setTimeout(() => {
-		pendingClick = undefined;
-		if (props.allowGuess && !props.reveal) emit("guess", coordinates);
-		emit("pending", false);
-	}, 500);
-	emit("pending", true);
-}
-
-function handleMapDoubleClick(): void {
-	cancelPendingClick();
-}
-
-function handleMouseDown(event: MouseEvent): void {
-	if (event.detail > 1) cancelPendingClick();
+	emit("guess", { lat: event.latlng.lat, lng: event.latlng.lng });
 }
 
 function handlePointerDown(event: PointerEvent): void {
@@ -255,7 +221,6 @@ function handlePointerEnd(event: PointerEvent): void {
 
 function submitCoordinates(): void {
 	if (!validCoordinates.value) return;
-	cancelPendingClick();
 	emit("guess", {
 		lat: Number(latitudeInput.value),
 		lng: Number(longitudeInput.value),
