@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomFillSync } from "node:crypto";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -9,7 +10,7 @@ import {
 	DynamoDBClient,
 	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
 import {
 	CreateBucketCommand,
 	DeleteBucketCommand,
@@ -283,6 +284,137 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		tags: ["integration"],
 		status: "draft",
 	};
+	if (process.env.ADMIN_BROWSER_E2E === "true") {
+		const { chromium } = await import("@playwright/test");
+		const browser = await chromium.launch({ headless: true });
+		let browserChurchId;
+		const browserPhotos = [];
+		try {
+			const browserChurchResponse = await fetch(catalogURL, {
+				method: "POST",
+				headers: {
+					cookie: adminCookie,
+					origin: baseURL,
+					"x-csrf-token": session.csrfToken,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(draft),
+			});
+			assert.equal(browserChurchResponse.status, 201);
+			browserChurchId = (await browserChurchResponse.json()).id;
+			const context = await browser.newContext();
+			await context.addCookies([{
+				name: adminCookie.slice(0, adminCookie.indexOf("=")),
+				value: adminCookie.slice(adminCookie.indexOf("=") + 1),
+				url: baseURL,
+			}]);
+			const page = await context.newPage();
+			await page.route("https://server.arcgisonline.com/**", (route) => route.abort());
+			await page.goto(`${baseURL}/admin/kerken/${browserChurchId}`);
+			await page.getByLabel("Naam", { exact: true }).waitFor();
+
+			const pixels = randomFillSync(Buffer.alloc(3000 * 2000 * 3));
+			const largePhoto = await sharp(pixels, { raw: { width: 3000, height: 2000, channels: 3 } })
+				.jpeg({ quality: 100 })
+				.withMetadata({ orientation: 6, exif: { IFD0: { Artist: "Private camera identifier" } } })
+				.toBuffer();
+			assert.ok(largePhoto.length > 3 * 1024 * 1024);
+			await page.locator('input[type="file"]').setInputFiles({
+				name: "large.jpg",
+				mimeType: "image/jpeg",
+				buffer: largePhoto,
+			});
+			const photo = page.locator(".photo-preview-grid fieldset").first();
+			for (const [label, value] of Object.entries({
+				Bron: "Test source",
+				Maker: "Test creator",
+				"Licentie of toestemming": "Permission",
+				Naamsvermelding: "Test attribution",
+				"Toegankelijke fotobeschrijving": "Test photo",
+			})) {
+				await photo.getByLabel(label, { exact: true }).fill(value);
+			}
+			await page.evaluate(() => {
+				const original = HTMLCanvasElement.prototype.toBlob;
+				window.photoQualities = [];
+				HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+					window.photoQualities.push(quality);
+					if (window.photoQualities.length <= 7) {
+						callback(new Blob([new Uint8Array(3 * 1024 * 1024)], { type: "image/webp" }));
+						return;
+					}
+					original.call(this, callback, type, quality);
+				};
+			});
+			const uploadRequest = page.waitForRequest((request) =>
+				request.method() === "POST" && request.url().includes(`/churches/${browserChurchId}/photos`));
+			const uploadResponse = page.waitForResponse((response) =>
+				response.request().method() === "POST" && response.url().includes(`/churches/${browserChurchId}/photos`));
+			await page.getByRole("button", { name: /Upload 1 foto/ }).click();
+			const sent = await uploadRequest;
+			assert.equal(sent.headers()["content-type"], "image/webp");
+			assert.ok(sent.postDataBuffer().length < 3 * 1024 * 1024);
+			const browserUpload = await uploadResponse;
+			assert.equal(browserUpload.status(), 200);
+			const uploaded = await browserUpload.json();
+			browserPhotos.push(uploaded.photos[0]);
+			const qualities = await page.evaluate(() => window.photoQualities);
+			assert.ok(qualities.length >= 8 && qualities[1] < qualities[0]);
+			await page.getByRole("list", { name: "Opgeslagen foto's" }).getByText("Test photo").waitFor();
+			const stored = await s3.send(new GetObjectCommand({
+				Bucket: mediaBucket,
+				Key: uploaded.photos[0].originalKey,
+			}));
+			const metadata = await sharp(Buffer.from(await stored.Body.transformToByteArray())).metadata();
+			assert.equal(metadata.format, "webp");
+			assert.equal(metadata.width, 1365);
+			assert.equal(metadata.height, 2048);
+			assert.equal(metadata.exif, undefined);
+			await page.locator('input[type="file"]').setInputFiles({
+				name: "broken.png",
+				mimeType: "image/png",
+				buffer: Buffer.from("not an image"),
+			});
+			const invalidPhoto = page.locator(".photo-preview-grid fieldset").first();
+			for (const label of ["Bron", "Maker", "Licentie of toestemming", "Naamsvermelding", "Toegankelijke fotobeschrijving"]) {
+				await invalidPhoto.getByLabel(label, { exact: true }).fill("Test");
+			}
+			await page.getByRole("button", { name: /Upload 1 foto/ }).click();
+			await page.getByRole("alert").getByText("De foto kon niet worden verwerkt.", { exact: false }).waitFor();
+			const smallPng = await sharp({
+				create: { width: 48, height: 24, channels: 3, background: "#657d91" },
+			}).png().toBuffer();
+			await page.locator('input[type="file"]').setInputFiles({
+				name: "small.png",
+				mimeType: "image/png",
+				buffer: smallPng,
+			});
+			const smallPhoto = page.locator(".photo-preview-grid fieldset").first();
+			for (const label of ["Bron", "Maker", "Licentie of toestemming", "Naamsvermelding", "Toegankelijke fotobeschrijving"]) {
+				await smallPhoto.getByLabel(label, { exact: true }).fill("Test");
+			}
+			const smallUploadResponse = page.waitForResponse((response) =>
+				response.request().method() === "POST" && response.url().includes(`/churches/${browserChurchId}/photos`));
+			await page.getByRole("button", { name: /Upload 1 foto/ }).click();
+			const smallUpload = await smallUploadResponse;
+			assert.equal(smallUpload.status(), 200);
+			const smallUploaded = await smallUpload.json();
+			const smallStoredPhoto = smallUploaded.photos[1];
+			browserPhotos.push(smallStoredPhoto);
+			const smallStored = await s3.send(new GetObjectCommand({ Bucket: mediaBucket, Key: smallStoredPhoto.originalKey }));
+			const smallMetadata = await sharp(Buffer.from(await smallStored.Body.transformToByteArray())).metadata();
+			assert.equal(smallMetadata.width, 48);
+			assert.equal(smallMetadata.height, 24);
+			await context.close();
+		} finally {
+			await browser.close();
+			await Promise.all(browserPhotos.flatMap((photo) => [photo.originalKey, photo.thumbnailKey].map((Key) =>
+				s3.send(new DeleteObjectCommand({ Bucket: mediaBucket, Key })))));
+			if (browserChurchId) {
+				await dynamodbDocument.send(new DeleteCommand({ TableName: churchesTable, Key: { id: browserChurchId } }));
+			}
+		}
+	}
 	const missingCsrf = await fetch(catalogURL, {
 		method: "POST",
 		headers: { cookie: adminCookie, origin: baseURL, "content-type": "application/json" },

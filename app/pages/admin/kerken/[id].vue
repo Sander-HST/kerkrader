@@ -96,7 +96,7 @@
 				<div
 					class="photo-drop"
 					@dragover.prevent
-					@drop.prevent="selectFiles($event.dataTransfer?.files)"
+					@drop.prevent="!uploading && selectFiles($event.dataTransfer?.files)"
 				>
 					<label>
 						Foto's kiezen of hierheen slepen
@@ -105,17 +105,18 @@
 							type="file"
 							accept="image/jpeg,image/png,image/webp"
 							multiple
+							:disabled="uploading"
 							@change="selectFiles(($event.target as HTMLInputElement).files)"
 						>
 					</label>
-					<p>JPEG, PNG of WebP · maximaal 3 MiB per foto</p>
+					<p>JPEG, PNG of WebP · maximaal 40 MiB per foto. Foto's worden vóór het uploaden verkleind.</p>
 				</div>
 
 				<div v-if="selectedPreviews.length" class="photo-preview-grid">
 					<p v-if="isNew" class="photo-preview-grid__notice" role="status">
 						Sla deze kerk eerst op voordat je foto's toevoegt.
 					</p>
-					<fieldset v-for="(preview, index) in selectedPreviews" :key="preview.url">
+					<fieldset v-for="(preview, index) in selectedPreviews" :key="preview.url" :disabled="uploading">
 						<legend>Foto {{ index + 1 }}: {{ preview.file.name }}</legend>
 						<img :src="preview.url" :alt="`Voorbeeld: ${preview.file.name}`">
 						<label>Bron<input v-model.trim="preview.metadata.source" required maxlength="300"></label>
@@ -124,9 +125,10 @@
 						<label>Naamsvermelding<input v-model.trim="preview.metadata.attribution" required maxlength="300"></label>
 						<label>Toegankelijke fotobeschrijving<input v-model.trim="preview.metadata.description" required maxlength="300"></label>
 					</fieldset>
-					<button class="button button--primary" type="button" :disabled="uploading || isNew" @click="uploadPhotos">
-						{{ uploading ? `Foto ${uploadIndex} van ${uploadTotal} uploaden…` : `Upload ${selectedPreviews.length} foto('s')` }}
+					<button class="button button--primary" type="button" :disabled="uploading || isNew || saving || photoSaving" @click="uploadPhotos">
+						{{ uploading ? "Bezig…" : `Upload ${selectedPreviews.length} foto('s')` }}
 					</button>
+					<p v-if="uploading" role="status">{{ photoProgress }} foto {{ uploadIndex }} van {{ uploadTotal }}…</p>
 				</div>
 
 				<ul v-if="form.photos.length" class="photo-list" aria-label="Opgeslagen foto's">
@@ -140,30 +142,30 @@
 									type="radio"
 									name="primary-photo"
 									:checked="form.primaryPhotoId === photo.id"
-									:disabled="photoSaving"
+									:disabled="photoSaving || uploading"
 									@change="selectPrimary(photo.id)"
 								>
 								Hoofdfoto
 							</label>
 						</div>
 						<div class="photo-item__actions">
-							<button type="button" class="button button--secondary" :disabled="photoSaving || index === 0" :aria-label="`Verplaats ${photo.description} omhoog`" @click="movePhoto(index, -1)">Omhoog</button>
-							<button type="button" class="button button--secondary" :disabled="photoSaving || index === form.photos.length - 1" :aria-label="`Verplaats ${photo.description} omlaag`" @click="movePhoto(index, 1)">Omlaag</button>
-							<button type="button" class="button button--secondary" :disabled="photoSaving" :aria-label="`Verwijder ${photo.description}`" @click="removePhoto(photo)">Verwijderen</button>
+							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading || index === 0" :aria-label="`Verplaats ${photo.description} omhoog`" @click="movePhoto(index, -1)">Omhoog</button>
+							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading || index === form.photos.length - 1" :aria-label="`Verplaats ${photo.description} omlaag`" @click="movePhoto(index, 1)">Omlaag</button>
+							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading" :aria-label="`Verwijder ${photo.description}`" @click="removePhoto(photo)">Verwijderen</button>
 						</div>
 					</li>
 				</ul>
 			</section>
 
 			<div class="editor-actions">
-				<button class="button button--primary" type="submit" :disabled="saving">
+				<button class="button button--primary" type="submit" :disabled="saving || uploading || photoSaving">
 					{{ saving ? "Opslaan…" : "Opslaan" }}
 				</button>
 				<button
 					v-if="!isNew && form.status !== 'archived'"
 					class="button button--secondary"
 					type="button"
-					:disabled="saving"
+					:disabled="saving || uploading || photoSaving"
 					@click="archive"
 				>
 					Archiveren
@@ -174,6 +176,8 @@
 </template>
 
 <script setup lang="ts">
+import { prepareChurchPhoto } from "~/utils/prepare-church-photo";
+
 type ChurchStatus = "draft" | "available" | "archived";
 
 interface ChurchForm {
@@ -235,6 +239,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const selectedPreviews = ref<PhotoPreview[]>([]);
 const uploadIndex = ref(0);
 const uploadTotal = ref(0);
+const photoProgress = ref("");
 const form = reactive<ChurchForm>({
 	id: "",
 	name: "",
@@ -388,6 +393,7 @@ function encodedPhotoMetadata(metadata: PhotoMetadata): string {
 }
 
 async function uploadPhotos() {
+	if (saving.value || photoSaving.value || uploading.value) return;
 	if (selectedPreviews.value.some((preview) =>
 		Object.values(preview.metadata).some((value) => !value.trim()))) {
 		error.value = "Vul de bron, maker, licentie of toestemming, naamsvermelding en fotobeschrijving voor elke foto in.";
@@ -400,14 +406,23 @@ async function uploadPhotos() {
 		while (selectedPreviews.value.length) {
 			uploadIndex.value = uploadTotal.value - selectedPreviews.value.length + 1;
 			const preview = selectedPreviews.value[0]!;
+			photoProgress.value = "Verwerken van";
+			let prepared: Blob;
+			try {
+				prepared = await prepareChurchPhoto(preview.file);
+			} catch (cause) {
+				error.value = cause instanceof Error ? cause.message : "De foto kon niet worden verwerkt.";
+				return;
+			}
+			photoProgress.value = "Uploaden van";
 			const saved = await $fetch<ChurchForm>(photoUploadURL(form.version), {
 				method: "POST",
 				headers: {
 					"x-csrf-token": csrfToken.value,
 					"x-photo-metadata": encodedPhotoMetadata(preview.metadata),
-					"content-type": preview.file.type,
+					"content-type": "image/webp",
 				},
-				body: preview.file,
+				body: prepared,
 			});
 			applySavedChurch(saved);
 			URL.revokeObjectURL(preview.url);
