@@ -133,7 +133,7 @@ The YAML profile is the executable contract. Every row is a source-layer ID in t
 
 Ordinary built-up areas are merged/generalized at lower zooms in `settlements`; individual church and detailed non-church building geometry is retained at higher zooms. The building layer excludes church and worship-site footprints so one OSM feature is not emitted both as a generic building and as a religious building. Church classification takes precedence over the generic worship-site layer. The church label grid limits overlapping node/area labels, but cannot deduplicate unrelated OSM elements whose mapped locations are farther apart than the grid cell; inspect the national sample and refine if needed.
 
-Zoom 16 is the planned native maximum, not a measured optimum. The profile preserves church geometry with a finer simplification tolerance and small minimum size at the maximum zoom. Consumer maps can overzoom the z16 tiles; the archive contains no native tiles above 16. `tile_warning_size_mb=0.5` enables Planetiler warnings and the verifier rejects any stored compressed tile larger than 512 KiB. Actual dense-tile measurements must guide any future tuning.
+Zoom 16 is the planned native maximum, not a measured optimum. The profile preserves church geometry with a finer simplification tolerance and small minimum size at the maximum zoom. Consumer maps can overzoom the z16 tiles; the archive contains no native tiles above 16. `tile_warning_size_mb=0.5` enables Planetiler warnings; the validator reports tiles above 512 KiB as performance warnings and continues validation. Actual dense-tile measurements must guide any future tuning.
 
 ## Validation and local range access
 
