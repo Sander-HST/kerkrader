@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import * as zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -58,29 +60,44 @@ function validateSections(header, archiveSize) {
     ['leaf directory', header.leafDirectoryOffset, header.leafDirectoryLength],
     ['tile data', header.tileDataOffset, header.tileDataLength]
   ];
-  let previousEnd = TILE_HEADER_SIZE;
+  const nonempty = [];
   for (const [name, offset, length] of sections) {
-    if (!Number.isSafeInteger(offset + length) || offset < previousEnd || offset + length > archiveSize) {
+    if (!Number.isSafeInteger(offset + length) || offset < 0 || offset + length > archiveSize ||
+        (length > 0 && offset < TILE_HEADER_SIZE)) {
       fail(`Invalid ${name} section range`);
     }
-    previousEnd = offset + length;
+    if (length > 0) nonempty.push([name, offset, offset + length]);
   }
-  if (previousEnd !== archiveSize) fail('Archive has bytes beyond its declared tile data');
+  nonempty.sort((a, b) => a[1] - b[1]);
+  for (let i = 1; i < nonempty.length; i += 1) {
+    if (nonempty[i][1] < nonempty[i - 1][2]) fail(`Overlapping ${nonempty[i][0]} section range`);
+  }
+  if (!header.rootDirectoryLength || header.rootDirectoryOffset + header.rootDirectoryLength > 16384) {
+    fail('Root directory must be contained in the first 16384 bytes');
+  }
 }
 
-function range(archive, offset, length, description) {
+async function range(file, archiveSize, offset, length, description) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)
-    || offset < 0 || length < 0 || offset + length > archive.length) {
+    || offset < 0 || length < 0 || !Number.isSafeInteger(offset + length) || offset + length > archiveSize) {
     fail(`${description} is outside the archive`);
   }
-  return archive.subarray(offset, offset + length);
+  const bytes = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const result = await file.read(bytes, read, length - read, offset + read);
+    if (!result.bytesRead) fail(`Truncated ${description}`);
+    read += result.bytesRead;
+  }
+  return bytes;
 }
 
 function decompress(bytes, compression, description) {
   try {
-    if (compression === 0 || compression === 3) return bytes;
-    if (compression === 1) return gunzipSync(bytes);
-    if (compression === 2) return brotliDecompressSync(bytes);
+    if (compression === 1) return bytes;
+    if (compression === 2) return gunzipSync(bytes);
+    if (compression === 3) return brotliDecompressSync(bytes);
+    if (compression === 4 && zlib.zstdDecompressSync) return zlib.zstdDecompressSync(bytes);
   } catch (error) {
     fail(`Unable to decompress ${description}: ${error.message}`);
   }
@@ -107,7 +124,7 @@ function readVarint(bytes, state) {
 function readDirectory(bytes) {
   const state = { offset: 0 };
   const count = readVarint(bytes, state);
-  if (count > 20_000_000) fail('Unreasonable PMTiles directory size');
+  if (count === 0 || count > 20_000_000) fail('Invalid PMTiles directory size');
   const tileIds = [];
   const runLengths = [];
   const lengths = [];
@@ -118,6 +135,9 @@ function readDirectory(bytes) {
 
   for (let index = 0; index < count; index += 1) {
     tileId += readVarint(bytes, state);
+    if (!Number.isSafeInteger(tileId) || (index > 0 && tileId <= tileIds[index - 1])) {
+      fail('PMTiles directory tile IDs must be strictly increasing');
+    }
     tileIds.push(tileId);
   }
   for (let index = 0; index < count; index += 1) runLengths.push(readVarint(bytes, state));
@@ -288,27 +308,31 @@ function readJson(bytes, description) {
   }
 }
 
-async function sha256(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
+async function sha256(filePath) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 export async function validateArchive(archivePath, manifestPath, contractPath = DEFAULT_CONTRACT) {
-  const [archive, manifestText, contractText] = await Promise.all([
-    readFile(archivePath),
+  const [manifestText, contractText] = await Promise.all([
     readFile(manifestPath, 'utf8'),
     readFile(contractPath, 'utf8')
   ]);
   const manifest = readJson(Buffer.from(manifestText), 'Build manifest');
   const contract = readJson(Buffer.from(contractText), 'Layer contract');
-  const header = readHeader(archive);
-  validateSections(header, archive.length);
+  const file = await open(archivePath, 'r');
+  try {
+  const archiveSize = (await file.stat()).size;
+  const header = readHeader(await range(file, archiveSize, 0, TILE_HEADER_SIZE, 'PMTiles header'));
+  validateSections(header, archiveSize);
 
   if (manifest.schema_version !== contract.schema_version) fail('Manifest schema version does not match the contract');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(manifest.osm?.source_date ?? '')) fail('Manifest has no valid OSM source date');
   if (!/^[a-f0-9]{64}$/.test(manifest.osm?.sha256 ?? '')) fail('Manifest has no valid OSM SHA-256');
   if (!/^[a-f0-9]{64}$/.test(manifest.water_polygons?.sha256 ?? '')) fail('Manifest has no valid water-polygons SHA-256');
-  if (manifest.artifact?.size_bytes !== archive.length) fail('Manifest archive size does not match the archive');
-  if (manifest.artifact?.sha256 !== await sha256(archive)) fail('Manifest archive SHA-256 does not match the archive');
+  if (manifest.artifact?.size_bytes !== archiveSize) fail('Manifest archive size does not match the archive');
+  if (manifest.artifact?.sha256 !== await sha256(archivePath)) fail('Manifest archive SHA-256 does not match the archive');
   if (header.tileType !== 1) fail('Archive tiles are not Mapbox vector tiles');
   if (header.minzoom !== contract.minzoom || header.maxzoom !== contract.maxzoom) {
     fail(`Archive zoom range ${header.minzoom}-${header.maxzoom} does not match ${contract.minzoom}-${contract.maxzoom}`);
@@ -317,7 +341,7 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     fail(`Archive bounds ${header.bounds.join(',')} do not cover ${contract.bounds.join(',')}`);
   }
 
-  const metadataRange = range(archive, header.metadataOffset, header.metadataLength, 'PMTiles metadata');
+  const metadataRange = await range(file, archiveSize, header.metadataOffset, header.metadataLength, 'PMTiles metadata');
   const metadata = readJson(
     decompress(metadataRange, header.internalCompression, 'PMTiles metadata'),
     'PMTiles metadata'
@@ -342,39 +366,34 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
   let directoryEntryCount = 0;
   let maxTileBytes = 0;
 
-  function inspectDirectory(directoryBytes, directoryBase, isRoot) {
+  async function inspectDirectory(directoryBytes, directoryBase) {
     const directoryKey = `${directoryBase}:${directoryBytes.length}`;
     if (visitedDirectories.has(directoryKey)) fail('Cyclic or duplicate PMTiles directory reference');
     visitedDirectories.add(directoryKey);
     const entries = readDirectory(decompress(directoryBytes, header.internalCompression, 'PMTiles directory'));
-    for (const entry of entries) {
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      if (entry.length < 1) fail('PMTiles directory entry length must be positive');
+      if (entry.runLength && index + 1 < entries.length && entry.id + entry.runLength > entries[index + 1].id) {
+        fail('Overlapping PMTiles directory tile IDs');
+      }
       if (entry.runLength === 0) {
-        if (isRoot) {
           if (entry.offset + entry.length > header.leafDirectoryLength) {
             fail('PMTiles leaf directory pointer is outside the leaf section');
           }
-          const leaf = range(
-            archive,
+          const leaf = await range(
+            file, archiveSize,
             header.leafDirectoryOffset + entry.offset,
             entry.length,
             'PMTiles leaf directory'
           );
-          inspectDirectory(leaf, header.leafDirectoryOffset + entry.offset, false);
-        } else {
-          fail('PMTiles leaf directory contains another leaf pointer');
-        }
+          await inspectDirectory(leaf, header.leafDirectoryOffset + entry.offset);
         continue;
       }
       directoryEntryCount += 1;
       if (entry.length < 1 || entry.offset + entry.length > header.tileDataLength) {
         fail(`Invalid tile data range for tile ${entry.id}`);
       }
-      const tileBytes = range(
-        archive,
-        header.tileDataOffset + entry.offset,
-        entry.length,
-        'PMTiles tile data'
-      );
       tileCount += entry.runLength;
       maxTileBytes = Math.max(maxTileBytes, entry.length);
       const bucket = Math.floor(entry.length / 256);
@@ -384,6 +403,8 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
       }
       for (const [id, samples] of wantedTiles) {
         if (id >= entry.id && id < entry.id + entry.runLength) {
+          const tileBytes = await range(file, archiveSize, header.tileDataOffset + entry.offset,
+            entry.length, 'PMTiles tile data');
           const tile = decompress(tileBytes, header.tileCompression, `tile ${samples[0].name}`);
           const features = decodeVectorTile(tile);
           for (const sample of samples) sampleFeatures.set(sample.name, features);
@@ -392,20 +413,20 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     }
   }
 
-  const rootDirectory = range(
-    archive,
+  const rootDirectory = await range(
+    file, archiveSize,
     header.rootDirectoryOffset,
     header.rootDirectoryLength,
     'PMTiles root directory'
   );
-  inspectDirectory(rootDirectory, header.rootDirectoryOffset, true);
-  if (tileCount !== header.addressedTilesCount) {
+  await inspectDirectory(rootDirectory, header.rootDirectoryOffset);
+  if (header.addressedTilesCount !== 0 && tileCount !== header.addressedTilesCount) {
     fail(`Directory has ${tileCount} addressed tiles; header declares ${header.addressedTilesCount}`);
   }
-  if (directoryEntryCount !== header.tileEntriesCount) {
+  if (header.tileEntriesCount !== 0 && directoryEntryCount !== header.tileEntriesCount) {
     fail(`Directory has ${directoryEntryCount} tile entries; header declares ${header.tileEntriesCount}`);
   }
-  if (header.tileEntriesCount < 1 || header.tileContentsCount < 1) fail('Archive contains no tile entries');
+  if (directoryEntryCount < 1) fail('Archive contains no tile entries');
 
   for (const sample of contract.sample_tiles) {
     if (!sampleFeatures.has(sample.name)) fail(`Missing sample tile: ${sample.name}`);
@@ -427,7 +448,7 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
 
   return {
     archive: path.basename(archivePath),
-    size_bytes: archive.length,
+    size_bytes: archiveSize,
     addressed_tiles: tileCount,
     zoom: [header.minzoom, header.maxzoom],
     bounds: header.bounds,
@@ -440,6 +461,9 @@ export async function validateArchive(archivePath, manifestPath, contractPath = 
     },
     verified_samples: contract.sample_tiles.map(({ name }) => name)
   };
+  } finally {
+    await file.close();
+  }
 }
 
 function parseArguments(args) {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { tileForCoordinate, validateArchive } from '../tools/cartography/verify-archive.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -82,9 +82,9 @@ function encodeDirectory(entries) {
   for (const entry of entries) {
     ids.push(entry.id - previousId);
     previousId = entry.id;
-    runs.push(1);
+    runs.push(entry.runLength ?? 1);
     lengths.push(entry.bytes.length);
-    offsets.push(0);
+    offsets.push(entry.offset === undefined ? 0 : entry.offset + 1);
   }
   return Buffer.concat([
     varint(entries.length),
@@ -110,9 +110,9 @@ function writeHeader(tiles, root, metadata, tileDataOffset) {
   writeOffset(64, tiles.reduce((sum, tile) => sum + tile.bytes.length, 0));
   writeOffset(72, tiles.length);
   writeOffset(80, tiles.length);
-  writeOffset(88, 1);
-  header[97] = 1;
-  header[98] = 1;
+  writeOffset(88, tiles.length);
+  header[97] = 2;
+  header[98] = 2;
   header[99] = 1;
   header[100] = CONTRACT.minzoom;
   header[101] = CONTRACT.maxzoom;
@@ -124,22 +124,30 @@ function writeHeader(tiles, root, metadata, tileDataOffset) {
   return header;
 }
 
-async function makeArchive(directory) {
+async function makeArchive(directory, { reorder = false, compression = 'gzip', leaf = false } = {}) {
   const ids = new Set(CONTRACT.sample_tiles.map((sample) => tileForCoordinate(sample).id));
   const tiles = [...ids].sort((a, b) => a - b).map((id) => ({ id, bytes: gzipSync(makeVectorTile()) }));
-  const root = gzipSync(encodeDirectory(tiles));
-  const metadata = gzipSync(Buffer.from(JSON.stringify({
+  const compress = compression === 'brotli' ? brotliCompressSync : gzipSync;
+  const leafBytes = leaf ? compress(encodeDirectory(tiles)) : Buffer.alloc(0);
+  const root = compress(leaf ? encodeDirectory([{ id: tiles[0].id, bytes: leafBytes, runLength: 0, offset: 0 }]) : encodeDirectory(tiles));
+  const metadata = compress(Buffer.from(JSON.stringify({
     name: 'Cartography validator fixture',
     version: CONTRACT.schema_version,
     vector_layers: Object.keys(CONTRACT.layers).map((id) => ({ id, fields: {} }))
   })));
-  const tileDataOffset = 127 + root.length + metadata.length;
-  const archive = Buffer.concat([
-    writeHeader(tiles, root, metadata, tileDataOffset),
-    root,
-    metadata,
-    ...tiles.map((tile) => tile.bytes)
-  ]);
+  const tileData = Buffer.concat(tiles.map((tile) => tile.bytes));
+  const rootOffset = 127;
+  const tileDataOffset = rootOffset + root.length + (reorder ? 0 : metadata.length + leafBytes.length);
+  const metadataOffset = reorder ? tileDataOffset + tileData.length : rootOffset + root.length;
+  const leafOffset = metadataOffset + metadata.length;
+  const header = writeHeader(tiles, root, metadata, tileDataOffset);
+  header.writeBigUInt64LE(BigInt(metadataOffset), 24);
+  header.writeBigUInt64LE(BigInt(leafOffset), 40);
+  header.writeBigUInt64LE(BigInt(leafBytes.length), 48);
+  header[97] = compression === 'brotli' ? 3 : 2;
+  const archive = Buffer.concat(reorder
+    ? [header, root, tileData, metadata, leafBytes]
+    : [header, root, metadata, leafBytes, tileData]);
   const archivePath = path.join(directory, 'fixture.pmtiles');
   const manifestPath = path.join(directory, 'fixture.manifest.json');
   await writeFile(archivePath, archive);
@@ -155,6 +163,27 @@ async function makeArchive(directory) {
   return { archivePath, manifestPath, archive };
 }
 
+test('accepts relocated sections and compressed leaf directories', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-layout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const compression of ['gzip', 'brotli']) {
+    const fixture = await makeArchive(directory, { reorder: true, compression, leaf: true });
+    const result = await validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH);
+    assert.deepEqual(result.bounds, CONTRACT.bounds);
+  }
+});
+
+test('rejects overlapping and out-of-file section ranges', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-invalid-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const offset of [127n, 100000000n]) {
+    const fixture = await makeArchive(directory);
+    fixture.archive.writeBigUInt64LE(offset, 56);
+    await writeFile(fixture.archivePath, fixture.archive);
+    await assert.rejects(validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH),
+      /(?:Overlapping|Invalid).*section range/);
+  }
+});
 test('cartography profile declares every documented contract layer', async () => {
   const profile = await readFile(PROFILE_PATH, 'utf8');
   const ids = [...profile.matchAll(/^\s+- id: ([a-z_]+)$/gm)].map((match) => match[1]);
