@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22.22.3+ within Node 22, 24.15.0+ within Node 24, or Node 26+, and npm (as required by the installed Nuxt version).
+- Node.js 22.24.0 and npm 10.9.9, pinned in `package.json` under `engines`. Use a Node version manager to select Node 22.24.0 and ensure its bundled npm 10.9.9 is first on `PATH`.
 - Docker with the Compose plugin for DynamoDB Local and its integration test.
 - Terraform 1.17.x only when validating infrastructure locally; CI uses 1.17.3.
 
@@ -11,10 +11,23 @@
 From the repository root:
 
 ```powershell
+node --version
+npm --version
+npm run check:toolchain
 npm ci
+git diff --exit-code -- package-lock.json
 ```
 
-The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
+The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Node 22.24.0 includes npm 10.9.9; if another npm takes precedence, correct `PATH` or install the pinned npm version.
+
+## Dependency updates and branch reconciliation
+
+- For normal work, use the clean-install commands above. Do not regenerate `package-lock.json` if dependencies are unchanged, and do not use `--force`, `--legacy-peer-deps`, or audit fixes to make an install pass.
+- For an intentional dependency change, coordinate ownership with other agents, switch to the pinned toolchain, and use the appropriate `npm install` command for the requested package change. Review both manifest and lockfile diffs for unintended upgrades or metadata churn; preserve unrelated locked versions and required peer entries, including `node_modules/@devframes/agentic/node_modules/crossws`. Run `npm ci` and confirm it leaves the reviewed lockfile unchanged before committing both files.
+- When reconciling a stale feature branch after main changes, first integrate current main with the maintainer's approval and preserve all intended manifest changes from both sides. If the branch has no dependency changes, retain main's current lockfile instead of regenerating it. If both sides changed dependencies, resolve the manifests deliberately, reconcile the lockfile using the pinned toolchain, review the complete diff against both parents, and retain necessary peer placements. Never accept a stale conflicting lockfile merely to resolve a conflict. Run the clean-install commands and relevant tests; use a normal corrective commit, not a force push.
+- If `npm ci` reports a missing lockfile entry, verify the toolchain and branch ancestry first. Reconcile against current main and the intended manifests; do not fall back to `npm install` in CI. Review any necessary lockfile-only repair for unrelated changes, then repeat the clean install on Linux and Windows.
+
+The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the tables `churches`, `game-sessions`, and `daily-challenges`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
 The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. The development server refuses to initialize media storage unless local mode is explicitly enabled, preventing accidental AWS access from local development. No AWS account is needed for local storage.
 
@@ -51,13 +64,15 @@ npm run db:seed
 npm run dev
 ```
 
-Open `http://localhost:3000` and sign in to the admin portal, then use **Kerken** to create and edit records and manage photos. The photo picker supports drag-and-drop and multiple files; source, creator, license or permission, attribution, and accessible description are required. The browser accepts JPEG, PNG, and WebP source files up to 40 MiB, applies orientation, scales the longest side to at most 2560 pixels without upscaling, and compresses to WebP below the existing 3 MiB upload limit. The server independently checks the decoded dimensions and actual format, re-encodes WebP original and thumbnail files, and strips image metadata before storage. New catalog records are drafts until they have a primary credited photo and valid coordinates. Seed records retain their existing IDs and placeholder media behavior.
+Open `http://localhost:3000` and sign in to the admin portal, then use **Kerken** to create and edit records and manage photos. Use **Uitdagingen** to choose a current/future date, save a draft with five ordered church references, preview it, validate and publish it. Published dates are immutable; unpublished drafts use optimistic versions. The photo picker supports drag-and-drop and multiple files; source, creator, license or permission, attribution, and accessible description are required. The browser accepts JPEG, PNG, and WebP source files up to 40 MiB, applies orientation, scales the longest side to at most 2560 pixels without upscaling, and compresses to WebP below the existing 3 MiB upload limit. The server independently checks the decoded dimensions and actual format, re-encodes WebP original and thumbnail files, and strips image metadata before storage. New catalog records are drafts until they have a primary credited photo and valid coordinates. Seed records retain their existing IDs and placeholder media behavior; placeholder challenge publication is restricted to these local fixtures.
 
 Uploads stream through the same-origin authenticated Nitro API; the browser never writes to MinIO directly. The request size is bounded while streaming so the raw payload stays below the Lambda synchronous invocation limit after API Gateway encoding. No raw image is stored or made public. Local MinIO initializes the `church-media` bucket and enables anonymous downloads for processed game media; keep this behavior local only. Admin API metadata and mutations require the authorized session, same-origin request, and CSRF token. Browser uploads are same-origin, so no MinIO CORS rule is required.
 
 Processed keys are `media/churches/{opaque-uuid}/original.webp` and `media/churches/{opaque-uuid}/thumbnail.webp`. Each upload gets a fresh random UUID prefix; names, addresses, coordinates, answers, and source metadata never appear in object keys or S3 object metadata. Reordering or removing a photo updates catalog metadata only; existing objects are retained because active game sessions may still reference them.
 
 To verify persistence, upload a photo through the admin UI, restart MinIO with `docker compose restart minio`, then reload the admin page and game. `docker compose down` retains named volumes; do not add `-v` if you want to keep local data. Gameplay and admin integration tests require DynamoDB Local and MinIO.
+
+`npm run db:init` creates the date-keyed `daily-challenges` table idempotently; it does not erase existing drafts or publications. The table uses a string `id` partition key containing `YYYY-MM-DD`, with no TTL or secondary index. Local seed data has no scheduled challenge by default, so daily gameplay continues to exercise the documented deterministic compatibility fallback until a date is published.
 
 The initializer and seed script require explicit local mode and a loopback HTTP endpoint. The npm commands supply these from the local example configuration by default; direct script invocation must provide them explicitly. The seed upserts five stable IDs and does not delete other records. The initializer also creates the `game-sessions` table and enables TTL. Sessions expire after two days or at the next Amsterdam day; the HttpOnly cookie contains the bearer credential. In development, the `NUXT_PUBLIC_DEV_GAME_RESET_ENABLED` feature flag enables **Opnieuw beginnen (ontwikkeling)** on the landing and results pages. The local example sets it to `true`; set it to `false` in `.env` and restart the development server to disable the control and endpoint. Reset clears the browser's session cookie and draft. The endpoint also requires development mode and a loopback DynamoDB Local endpoint; it does not delete church records, media, or the abandoned session, which expires via TTL. Old browser-only mock progress is discarded rather than imported as authoritative state.
 
@@ -90,7 +105,7 @@ npm run test:game
 
 Runs game/date/geometry/session tests without Docker.
 
-Admin authentication, catalog, and media integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
+Admin authentication, catalog, media, and challenge publication integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
 
 ```powershell
 docker compose up -d
@@ -106,11 +121,13 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs the game, admin/media, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media mutation coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
+`npm test` runs the game, admin/media/challenge, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media and challenge draft/publish coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
 
 ```powershell
 npm test
 ```
+
+The production infrastructure owner must provision a separate `daily-challenges` DynamoDB table with String partition key `id`, on-demand billing, and no TTL or secondary index, then grant the Nitro Lambda `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Scan` on that table. Publication also requires `dynamodb:TransactWriteItems` scoped to both the challenge and church tables; the transaction condition-checks all selected churches before publishing. Set the server-only `NUXT_DYNAMODB_CHALLENGES_TABLE` runtime value if the table is not named `daily-challenges`. No Terraform, IAM, or live AWS changes are included here. Until that table is provisioned, production gameplay cannot read its challenge repository; do not treat a missing table as an ordinary missing-date fallback.
 
 For the complete browser journey, install Playwright's Chromium once and run:
 
@@ -145,6 +162,16 @@ terraform -chdir=infra validate
 ```
 
 The checked-in `infra/.terraform.lock.hcl` pins provider selections for local validation and CI. Update it deliberately when changing providers.
+
+The isolated cartography workflow has focused offline tests for archive validation, local byte-range retrieval, manifest preparation/rollback, and deployment boundaries:
+
+```powershell
+node --test tests/cartography.test.mjs tests/map-publishing.test.mjs
+```
+
+The manual workflow itself is documented in [Cartography](CARTOGRAPHY.md). Generation-only dispatches do not receive AWS credentials; production publishing and rollback require an authorized, reviewer-protected GitHub environment.
+
+To publish an existing validated archive from Windows without regenerating it, use `tools/cartography/publish-existing.ps1`; it defaults to local validation-only and requires `-Publish`, a named AWS CLI profile with scoped permissions, and separate typed confirmations before upload and active-pointer activation. See the exact commands and minimum policy in [Cartography](CARTOGRAPHY.md). Do not run this against production without explicit operational authorization.
 
 The CI workflow runs these application checks, DynamoDB Local integration, deployment builds, and Terraform validation. The production workflow has explicit stable release version selection and separate AWS authorization and deployment steps. See [Deployment](DEPLOYMENT.md) for the first authorized bootstrap and release procedure; do not invoke it or apply infrastructure without explicit approval.
 

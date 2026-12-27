@@ -4,6 +4,7 @@
 			<NuxtLink class="admin-brand" to="/admin">Kerkrader.nl · Beheer</NuxtLink>
 			<nav v-if="identity" aria-label="Beheernavigatie" class="admin-nav">
 				<NuxtLink to="/admin" :aria-current="$route.path === '/admin' ? 'page' : undefined">Overzicht</NuxtLink>
+				<NuxtLink to="/admin/uitdagingen" :aria-current="$route.path.startsWith('/admin/uitdagingen') ? 'page' : undefined">Uitdagingen</NuxtLink>
 				<NuxtLink to="/admin/kerken" :aria-current="$route.path.startsWith('/admin/kerken') ? 'page' : undefined">Kerken</NuxtLink>
 				<span>{{ identity.email }}</span>
 				<button type="button" :disabled="loggingOut" @click="logout">

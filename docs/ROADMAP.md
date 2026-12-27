@@ -74,3 +74,19 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Dependencies:** A1 is merged. Daily challenge publication/scheduling, usage analytics, and production S3/CloudFront permission changes remain outside this milestone.
 - **Status:** A2 application stages are implemented and covered by local DynamoDB/MinIO integration tests. Production Lambda S3 permissions and CloudFront header forwarding remain infrastructure-owner prerequisites; no production deployment is verified.
 
+## 10. Netherlands vector tile foundation
+
+- **Objective:** establish a repeatable nationwide OSM vector-tile build and publish its source-layer contract for downstream cartography work.
+- **Deliverables:** pinned Planetiler profile, Netherlands PMTiles build and manifest, archive/sample validation, range-access smoke test, and ODbL/attribution guidance.
+- **Acceptance criteria:** a verified full Netherlands archive covers all provinces and Wadden Islands; source provenance, actual resource/tile-size metrics, and byte-range access are recorded.
+- **Dependencies:** none for the isolated profile and contract.
+- **Status:** profile, build wrapper, fixture tests, archive validator, local range server, manual generation/publishing workflow, local PowerShell publisher, private map origin, and scoped publisher role are configured in code. The maintainer confirms the national archive passed validation and local byte-range checks; Terraform apply and production publication remain unverified. See [Cartography](CARTOGRAPHY.md).
+
+## 11. Admin challenge management
+
+- **Objective:** let the administrator compose, preview, and publish one immutable shared five-round challenge for a current or future Amsterdam date.
+- **Deliverables:** protected date calendar and editor; ordered unique church/photo selections; optimistic draft and atomic publish operations; private frozen snapshots used by daily/start/resume/guess; schedule-based church usage metadata; local table setup and documented production table permissions.
+- **Acceptance criteria:** malformed or stale writes and ineligible churches cannot publish; public responses expose only stable safe round prompts; published snapshots survive catalog changes; missing dates use the explicitly transitional deterministic fallback; admin preview does not create a game session.
+- **Dependencies:** merged A1 and A2; production table/IAM configuration is an infrastructure-owner follow-up.
+- **Status:** application implementation and focused tests are present. The production `daily-challenges` table, scoped Lambda permissions, production content, and deployment remain unverified.
+

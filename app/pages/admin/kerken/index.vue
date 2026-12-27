@@ -51,7 +51,10 @@
 					</div>
 					<p>{{ church.place }}, {{ church.country }}</p>
 					<p v-if="church.tags.length">Tags: {{ church.tags.join(", ") }}</p>
-					<p class="church-card__usage">Gebruik: nog niet beschikbaar · Laatst gespeeld: nog niet beschikbaar</p>
+					<p class="church-card__usage">
+						In gepubliceerde uitdagingen: {{ church.publishedChallengeCount }} ·
+						Laatst opgenomen: {{ church.lastPublishedChallengeDate || "nog niet" }}
+					</p>
 					<NuxtLink :to="`/admin/kerken/${church.id}`">Bewerken: {{ church.name }}</NuxtLink>
 				</div>
 			</article>
@@ -83,6 +86,8 @@ interface AdminChurch {
 	photos: ChurchPhoto[];
 	primaryPhotoId: string | null;
 	legacy: boolean;
+	publishedChallengeCount: number;
+	lastPublishedChallengeDate: string | null;
 }
 
 interface ChurchListResponse {

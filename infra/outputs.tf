@@ -8,6 +8,11 @@ output "media_bucket_name" {
   value       = aws_s3_bucket.media.bucket
 }
 
+output "maps_bucket_name" {
+  description = "Private S3 bucket containing versioned public-geography map archives."
+  value       = aws_s3_bucket.maps.bucket
+}
+
 output "public_media_base_url" {
   description = "Public CloudFront base URL; append a media object key to resolve an image."
   value       = "https://${var.domain_name}"
@@ -31,6 +36,11 @@ output "api_gateway_endpoint" {
 output "github_deployment_role_arn" {
   description = "Role ARN to configure as the GitHub Actions AWS role."
   value       = aws_iam_role.github_deploy.arn
+}
+
+output "github_map_publisher_role_arn" {
+  description = "Scoped OIDC role ARN for the separately approved map publishing workflow."
+  value       = aws_iam_role.github_map_publisher.arn
 }
 
 output "churches_table_name" {

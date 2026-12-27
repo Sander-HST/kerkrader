@@ -18,6 +18,7 @@ flowchart LR
     DNS --> CDN["CloudFront<br/>ACM TLS"]
     CDN -->|static routes and assets| S3["Private S3 static site"]
     CDN -->|/media/* via OAC| Media["Private S3 church media"]
+    CDN -->|/maps/* via OAC<br/>ranges + immutable versions| Maps["Private S3 map archives"]
     CDN -->|/api/*, no cache| APIGW["API Gateway HTTP API"]
     APIGW --> Lambda["Nitro single AWS Lambda"]
     Lambda --> Repo["Server repository layer"]
@@ -26,9 +27,11 @@ flowchart LR
     Lambda --> Logs["CloudWatch Logs"]
 
     Actions["GitHub Actions"] -->|OIDC| DeployRole["Scoped AWS deploy role"]
+    MapActions["Manual map workflow<br/>protected publish job"] -->|separate OIDC| MapRole["Scoped map publisher"]
     DeployRole --> TF["Terraform apply<br/>approved plan"]
     DeployRole --> S3
     DeployRole --> CDN
+    MapRole --> Maps
     TF --> AWS["AWS resources"]
     TF --> State["Pre-existing S3 Terraform state"]
   end
@@ -50,7 +53,7 @@ Local gameplay requires DynamoDB Local. The production diagram describes the tar
 
 `GET /api/daily` returns Amsterdam-day metadata and five safe prompts. `POST /api/game/start` creates or resumes a session; `GET /api/game` restores its safe view. `POST /api/game/guess` validates a guess and reveals that round; `POST /api/game/next` advances after reveal; `GET /api/game/result` returns completed results. Each mutation includes the expected round index as a concurrency precondition, not as authoritative state.
 
-The server stores the private catalog IDs, round state, guesses and scores in a separate `game-sessions` DynamoDB table. Version-conditional writes prevent duplicate concurrent transitions. Sessions have a two-day TTL and are rejected after expiry or Amsterdam-day rollover even before DynamoDB removes them. A random bearer token is held in an HttpOnly, SameSite=Strict cookie, Secure in production or over HTTPS; it is never placed in a URL. LocalStorage holds only an unsubmitted marker, scoped to day and round. The five seeded records rotate deterministically and repeat; catalog changes during a day may change newly created challenges.
+The server stores the private catalog IDs, round state, guesses and scores in a separate `game-sessions` DynamoDB table. Version-conditional writes prevent duplicate concurrent transitions. Sessions have a two-day TTL and are rejected after expiry or Amsterdam-day rollover even before DynamoDB removes them. A random bearer token is held in an HttpOnly, SameSite=Strict cookie, Secure in production or over HTTPS; it is never placed in a URL. LocalStorage holds only an unsubmitted marker, scoped to day and round. The five seeded records rotate deterministically and repeat as a compatibility fallback when the current Amsterdam date has no published challenge (including when there is only a draft). Published dates use a frozen challenge snapshot instead.
 
 ## Admin authentication boundary
 
@@ -62,9 +65,17 @@ The configured production topology must continue to send `/api/*` to Lambda with
 
 ## Admin church catalog and media
 
-The authenticated `/admin/kerken` UI lists, searches, filters, paginates, creates, edits, and archives catalog entries. Every admin API calls `requireAdmin(event)`; mutation requests also require same-origin and CSRF validation. Catalog writes use server-generated UUIDs, version-conditional DynamoDB updates, and status-to-`enabled` mapping (`available` is enabled; `draft` and `archived` are not). Existing seed IDs and media keys are projected as legacy records for compatibility. Usage counts and last-played values are explicitly unavailable until A3 gameplay analytics exist.
+The authenticated `/admin/kerken` UI lists, searches, filters, paginates, creates, edits, and archives catalog entries. Every admin API calls `requireAdmin(event)`; mutation requests also require same-origin and CSRF validation. Catalog writes use server-generated UUIDs, version-conditional DynamoDB updates, and status-to-`enabled` mapping (`available` is enabled; `draft` and `archived` are not). Existing seed IDs and media keys are projected as legacy records for compatibility. The list reports published challenge-date count and latest scheduled date for each church; this is not player activity analytics.
 
-Admin catalog extensions live under a DynamoDB `management` map and are returned only from protected admin APIs. The public gameplay flow still projects only its established prompt and reveal fields. Newly available non-legacy churches require valid coordinates and a primary image with complete source, creator, license/permission, attribution, and accessible-description metadata. Active game sessions store a gameplay-only snapshot of each selected church, excluding admin catalog/photo metadata, so catalog edits, archival, and photo removal cannot change existing rounds. Older sessions without snapshots are lazily upgraded on first access. Daily challenge publication/scheduling remains outside the admin catalog workflow.
+Admin catalog extensions live under a DynamoDB `management` map and are returned only from protected admin APIs. The public gameplay flow still projects only its established prompt and reveal fields. Newly available non-legacy churches require valid coordinates and a primary image with complete source, creator, license/permission, attribution, and accessible-description metadata. Active game sessions store a gameplay-only snapshot of each selected church, excluding admin catalog/photo metadata, so catalog edits, archival, and photo removal cannot change existing rounds. Older sessions without snapshots are lazily upgraded on first access.
+
+## Daily challenge publication
+
+The authenticated `/admin/uitdagingen` calendar stores one date-keyed item per `YYYY-MM-DD` in the private `daily-challenges` DynamoDB table. Each item has a draft/published state, optimistic version, five ordered church references, optional photo IDs, timestamps, and (after publication) an immutable snapshot of the prompt, reveal/scoring data, and selected thumbnail key. Draft writes require the expected version. Publication re-reads current catalog records, verifies five distinct available churches with valid coordinate ranges, non-empty clue/reveal text and an attributed usable photo, then uses a DynamoDB transaction to condition-check each church's availability/version and publish only if the expected draft version still matches. Published records are locked even for future dates. A stale write or concurrent publish receives a conflict.
+
+Both `GET /api/daily` and `POST /api/game/start` resolve the same current-date published snapshot, use safe stable `round-1`…`round-5` prompt IDs, and preserve the existing public provider contract. The public API returns no catalog IDs, answer coordinates, church names, or historical descriptions before reveal. Every new game stores a separate gameplay-only snapshot for prompt, scoring, reveal, and resume. Pre-migration sessions without a snapshot keep the existing lazy catalog backfill behavior; this cannot reconstruct earlier catalog values that were never saved.
+
+Drafts are private to authorized admin APIs and are ignored by public gameplay. A published snapshot is not replaced when catalog records are edited or archived. The only snapshot exception for placeholder photos is the explicit local-mode fixture allowlist of the five stable seed IDs; non-local publishing requires finalized photo metadata. See [ADR-008](adr/008-daily-challenge-publication.md) for the persistence choice, fallback, usage semantics, and infrastructure-owner request.
 
 Photo uploads stream through the same-origin admin API with a 3 MiB body limit. Sharp validates the actual decoded JPEG/PNG/WebP format, dimensions and pixel count, applies orientation, and re-encodes metadata-free WebP original and thumbnail buffers before any S3 write. Each image gets a fresh opaque UUID prefix. The API accepts no object key from the browser; it writes only its generated `PutObject` keys. Failed partial writes or conditional catalog commits are rolled back using `DeleteObject`. Photo removal only updates DynamoDB metadata; existing objects are retained to preserve session references. There is no presigned upload, raw-object staging, public raw upload, or browser-to-S3 CORS.
 
@@ -81,6 +92,7 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 | `NUXT_DYNAMODB_USE_LOCAL` / `DYNAMODB_USE_LOCAL` | Select local DynamoDB credentials | Only exact string `true` enables local mode. |
 | `NUXT_DYNAMODB_CHURCHES_TABLE` / `DYNAMODB_CHURCHES_TABLE` | Churches table name | Defaults to `churches`. |
 | `NUXT_DYNAMODB_SESSIONS_TABLE` / `DYNAMODB_SESSIONS_TABLE` | Sessions table name | Defaults to `game-sessions`. |
+| `NUXT_DYNAMODB_CHALLENGES_TABLE` / `DYNAMODB_CHALLENGES_TABLE` | Date-keyed challenge table name | Defaults to `daily-challenges`; private draft/published items, no TTL. |
 | `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side media writes | Local uses `church-media`; production Lambda config supplies the bucket name, but its role still needs object permissions. |
 | `NUXT_MEDIA_ENDPOINT` | Optional S3-compatible endpoint | Local MinIO uses `http://localhost:9000`; leave unset in production. |
 | `NUXT_MEDIA_USE_LOCAL` | Enable path-style MinIO access and local-only credentials | Set to `true` only for local development; production uses the Lambda IAM role. |
@@ -97,23 +109,26 @@ The photo viewer loads only the current authorized prompt's media. Future-round 
 
 Map tile URL and attribution are build-time `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values. Both must match the selected provider's usage and attribution terms. The current default is Esri World Imagery and is not a guarantee of unrestricted production use.
 
+The isolated Netherlands OSM vector-tile profile and source-layer contract are documented in [Cartography](CARTOGRAPHY.md). A separate manually dispatched workflow builds/validates the PMTiles artifact and may publish immutable versions plus a short-cache active pointer to a private S3 map origin through the existing CloudFront distribution. Generation-only runs have no AWS permissions; the publisher uses a separate protected-environment OIDC role. The artifact is not bundled into frontend releases or wired into gameplay; the current map remains Esri imagery. It contains public OSM-derived geography only and is not a source of game church records or answer data.
+
 ## Local and production data configuration
 
-- **Local:** Docker Compose runs DynamoDB Local on `http://localhost:8000` and MinIO's S3-compatible API on `http://localhost:9000`, each with persistent named storage. `npm run db:init` creates the churches and sessions tables and enables session TTL; `npm run db:seed` upserts the five local records.
-- **Production target:** Terraform defines the church and game-sessions tables, session TTL, and private media bucket. The configured Lambda role has DynamoDB access but does not yet include the limited S3 permissions required by admin photo uploads. Production provisioning and legally reviewed content are still required.
+- **Local:** Docker Compose runs DynamoDB Local on `http://localhost:8000` and MinIO's S3-compatible API on `http://localhost:9000`, each with persistent named storage. `npm run db:init` idempotently creates the churches, sessions, and daily-challenges tables and enables session TTL; `npm run db:seed` upserts the five local records.
+- **Production target:** Terraform defines the church and game-sessions tables, session TTL, and private media bucket. The infrastructure owner must provision `daily-challenges` with String partition key `id`, on-demand billing, no TTL or secondary index, and grant the Nitro Lambda `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Scan` scoped to that table, plus `dynamodb:TransactWriteItems` scoped to both the challenge and church tables for atomic publication checks. The configured Lambda role also does not yet include the limited S3 permissions required by admin photo uploads. Production provisioning and legally reviewed content are still required.
 - **Media object keys:** store relative keys such as `media/churches/{opaque-id}/original.webp` and `media/churches/{opaque-id}/thumbnail.webp` in church records, not absolute image URLs. The opaque ID must not encode a church, location, or challenge answer. Do not put answer-identifying values in object metadata. The frontend deployment bucket and workflow are not media upload mechanisms.
 - **Uploads:** authorized admins upload photos through the same-origin API. Only processed WebP objects are written. Photo metadata removal does not delete media objects because active game sessions may still reference them. The Terraform-managed frontend deployment role has no object write/delete actions; the production Lambda role still needs the two scoped object actions described in [Development](DEVELOPMENT.md).
 
 ## Deployment boundaries
 
-Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static and media origins, CloudFront routing (`/media/*` to media and `/api/*` to API Gateway), Route 53, and ACM in `us-east-1`. GitHub Actions accepts only an explicitly selected version on its matching release branch, validates the commit, uses OIDC to obtain AWS credentials, builds Lambda and static artifacts, plans in one job, then applies that exact saved plan and publishes the frontend in a separate job. The plan and matching build outputs are transferred via the private state bucket. See [Deployment](DEPLOYMENT.md). Terraform state uses a separately bootstrapped S3 bucket.
+Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static, media, and map origins, CloudFront routing (`/media/*`, `/maps/*`, and `/api/*`), Route 53, and ACM in `us-east-1`. The normal frontend release workflow publishes only the static-site bucket. The separate manual map workflow generates without AWS privileges, then uses a dedicated protected-environment OIDC role for explicit publication or rollback. The ordinary deployment role manages infrastructure but has no object-level map access. See [Deployment](DEPLOYMENT.md) and [Cartography](CARTOGRAPHY.md). Terraform state uses a separately bootstrapped S3 bucket.
 
 These are configured deployment artifacts only. Do not infer that production is deployed or modify/provision live resources without explicit authorization.
 
 ## Verified implementation snapshot
 
 - **Implemented:** API-backed local game, server-authoritative sessions and scoring, gameplay snapshots, local seed/init scripts, protected church catalog APIs and admin UI, bounded sanitized MinIO photo management, relative media keys, and local integration tests.
-- **Incomplete:** A3 daily challenge publication/scheduling and analytics, production Lambda S3 permissions/CloudFront header forwarding, production content, and deployment verification.
+- **Implemented locally:** A3 date calendar, private optimistic drafts, locked published snapshots, server-authoritative game selection, and published-schedule usage counts. These counts are not player analytics.
+- **Incomplete:** production challenge table/IAM configuration, production Lambda S3 permissions/CloudFront header forwarding, production content, and deployment verification.
 - **Not verified:** live AWS resource provisioning, production deployment, production data, and runtime behavior after deployment.
 
 The provisional exponential score curve is capped at 1,000 per round. Five local seed records rotate deterministically by date but repeat as a small catalog.

@@ -4,11 +4,11 @@
 
 ## Context
 
-Terraform configures the churches table with `PAY_PER_REQUEST`. Docker Compose, a table initializer, runtime configuration, and an integration test provide a DynamoDB Local development path.
+The churches table is configured with `PAY_PER_REQUEST`. Docker Compose, a table initializer, runtime configuration, and integration tests provide a DynamoDB Local development path. Admin and game sessions use separate tables; date-keyed challenge publication adds a dedicated table without a TTL or secondary index.
 
 ## Decision
 
-Use DynamoDB on-demand for the configured AWS table and DynamoDB Local for local development and integration testing.
+Use DynamoDB on-demand for configured AWS tables and DynamoDB Local for local development and integration testing. See [ADR-008](008-daily-challenge-publication.md) for the daily challenge item schema and production table permissions.
 
 ## Alternatives considered
 
@@ -18,4 +18,4 @@ Use DynamoDB on-demand for the configured AWS table and DynamoDB Local for local
 
 - Local and production endpoints are selected through runtime configuration.
 - Local credentials are development-only; production access must use the Lambda role.
-- The church catalog and authoritative sessions are separate tables; session items have an expiresAt TTL attribute. Production provisioning is unverified.
+- The church catalog, authoritative sessions, and date-keyed daily challenges are separate tables; session items have an `expiresAt` TTL attribute, while challenge records do not expire. Production provisioning for challenge storage is an infrastructure-owner follow-up and remains unverified.

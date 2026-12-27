@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0.0",
+  "minzoom": 0,
+  "maxzoom": 16,
+  "bounds": [3.2, 50.7, 7.3, 53.7],
+  "max_tile_bytes": 524288,
+  "layers": {
+    "water": "polygon",
+    "coastline": "line",
+    "waterways": "line",
+    "landuse": "polygon",
+    "roads": "line",
+    "rail": "line",
+    "settlements": "polygon",
+    "buildings": "polygon",
+    "churches": "mixed",
+    "religious_sites": "mixed",
+    "boundaries": "line",
+    "place_labels": "point",
+    "street_labels": "line",
+    "church_labels": "point"
+  },
+  "sample_tiles": [
+    { "name": "Groningen province", "lon": 6.5665, "lat": 53.2194, "zoom": 11 },
+    { "name": "Friesland province", "lon": 5.7999, "lat": 53.2012, "zoom": 11 },
+    { "name": "Drenthe province", "lon": 6.5625, "lat": 52.9925, "zoom": 11 },
+    { "name": "Overijssel province", "lon": 6.0944, "lat": 52.5168, "zoom": 11 },
+    { "name": "Gelderland province", "lon": 5.8987, "lat": 51.9851, "zoom": 11 },
+    { "name": "Utrecht province", "lon": 5.1214, "lat": 52.0907, "zoom": 11 },
+    { "name": "Noord-Holland province", "lon": 4.6462, "lat": 52.3874, "zoom": 11 },
+    { "name": "Zuid-Holland province", "lon": 4.4777, "lat": 51.9244, "zoom": 11 },
+    { "name": "Zeeland province", "lon": 3.6136, "lat": 51.4988, "zoom": 11 },
+    { "name": "Noord-Brabant province", "lon": 5.3037, "lat": 51.6978, "zoom": 11 },
+    { "name": "Limburg province", "lon": 5.6909, "lat": 50.8514, "zoom": 11 },
+    { "name": "Flevoland province", "lon": 5.4714, "lat": 52.5185, "zoom": 11 },
+    { "name": "Texel island", "lon": 4.7625, "lat": 53.0975, "zoom": 11 },
+    { "name": "Terschelling island", "lon": 5.2160, "lat": 53.3900, "zoom": 11 },
+    { "name": "Schiermonnikoog island", "lon": 6.1630, "lat": 53.4800, "zoom": 11 },
+    { "name": "Zeeland coast", "lon": 3.9000, "lat": 51.4500, "zoom": 11 },
+    { "name": "Rural Friesland", "lon": 5.7000, "lat": 53.0000, "zoom": 11 },
+    { "name": "Utrecht Dom Church", "lon": 5.1214, "lat": 52.0907, "zoom": 16 }
+  ],
+  "high_zoom_sample": "Utrecht Dom Church",
+  "required_high_zoom_features": {
+    "churches": { "geometry": "polygon" },
+    "church_labels": { "geometry": "point", "property": "name" },
+    "place_labels": { "geometry": "point", "property": "name" },
+    "street_labels": { "geometry": "line", "property": "name" }
+  }
+}

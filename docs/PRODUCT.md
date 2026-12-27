@@ -12,10 +12,11 @@ The visual identity should feel warm and subtly church-themed rather than solemn
 - A short sequence of church photographs and contextual clues.
 - A satellite map for placing and revising a location guess; reveal the correct place after submission.
 - A distance and score for each round, followed by a total challenge result.
+- Reveal feedback uses the server-reported distance for presentation only: under 1 km, under 25 km, under 100 km, and 100 km or more. It does not change scoring.
 - Progress restoration during the current local day and a spoiler-free result-sharing option.
 - Dutch player-facing copy, responsive presentation, and accessible feedback/controls.
 
-The local game currently has five rounds. Its five seed records are reused in a deterministic daily rotation, and images fall back to schematic placeholders rather than church photographs. The A2 admin catalog can manage additional records and attributed photos, but it does not create or publish daily challenge snapshots; that remains A3 work. Treat the seed records as local test data, not the final curated dataset.
+The local game currently has five rounds. Administrators can draft and publish a fixed five-church selection for an Amsterdam date; dates without a published selection retain a deterministic rotation as a transitional fallback. The five seed records are local test data and may use schematic placeholder images only in explicit local mode; they are not the final curated dataset.
 
 ## Non-goals and boundaries
 
@@ -25,9 +26,9 @@ The public municipality link on the landing page is a lighthearted external link
 
 ## Implementation status
 
-**Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; Esri World Imagery as the current default map tile layer; a protected admin church catalog with draft/available/archived states and sanitized, attributed photo management.
+**Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; Esri World Imagery as the current default map tile layer; a protected admin church catalog with draft/available/archived states and sanitized, attributed photo management; an authenticated date calendar for drafting, previewing, and publishing immutable five-round snapshots.
 
-**Not production-ready:** the catalog repeats; seed records use placeholder art; A3 daily challenge publication/scheduling and analytics remain outstanding; production S3 permissions, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
+**Not production-ready:** the catalog and transitional fallback repeat; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
 
 ## Open product decisions
 
