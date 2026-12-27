@@ -20,6 +20,10 @@ test("double-click never changes the draft between clicks", async ({ page }) => 
 		if (!box) throw new Error("Map was not visible.");
 		const x = box.x + 250;
 		const y = box.y + 180;
+		const zoomLevel = () => map.locator(".leaflet-tile").evaluateAll((tiles) =>
+			Math.max(...tiles.map((tile) => Number(new URL(tile.src).pathname.split("/").at(-3)))),
+		);
+		const initialZoom = await zoomLevel();
 		const draft = await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"));
 		const markerStyle = existingGuess ? await marker.getAttribute("style") : null;
 		await page.evaluate(() => {
@@ -38,25 +42,41 @@ test("double-click never changes the draft between clicks", async ({ page }) => 
 		await page.mouse.move(x, y);
 		await page.mouse.down({ clickCount: 1 });
 		await page.mouse.up({ clickCount: 1 });
+		await page.waitForTimeout(150);
 		await page.evaluate(() => new Promise(requestAnimationFrame));
 		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
 		if (existingGuess) await expect(marker).toHaveAttribute("style", markerStyle);
-		await expect(submit)[existingGuess ? "toBeEnabled" : "toBeDisabled"]();
+		await expect(submit).toBeDisabled();
 		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
 		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
 		await page.mouse.down({ clickCount: 2 });
+		await page.waitForTimeout(450);
+		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
+		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
 		await page.mouse.up({ clickCount: 2 });
+		await expect.poll(zoomLevel).toBe(initialZoom + 1);
 		await page.waitForTimeout(800);
 		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
+		await expect(submit)[existingGuess ? "toBeEnabled" : "toBeDisabled"]();
 		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
 		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
 	}
 
 	await exerciseDoubleClick(false);
 	await map.click({ position: { x: 120, y: 180 } });
-	await expect(submit).toBeEnabled();
+	await expect(submit).toBeEnabled({ timeout: 2000 });
 	await expect(marker).toHaveCount(1);
 	await exerciseDoubleClick(true);
+
+	await page.getByText("Alternatief: coördinaten invoeren").click();
+	await page.getByLabel("Breedtegraad").fill("52");
+	await page.getByLabel("Lengtegraad").fill("5");
+	await map.click({ position: { x: 120, y: 180 } });
+	await page.getByRole("button", { name: "Plaats marker" }).click();
+	await page.waitForTimeout(700);
+	expect(
+		JSON.parse(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).coordinates,
+	).toEqual({ lat: 52, lng: 5 });
 });
 
 test("plays, restores, and replays the daily challenge", async ({ page }) => {

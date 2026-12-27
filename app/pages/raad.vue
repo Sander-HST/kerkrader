@@ -49,6 +49,7 @@
 							:reveal="session.state === 'revealing'"
 							:allow-guess="session.state === 'guessing' && !submitting"
 							@guess="updateSelectedGuess"
+							@pending="pendingGuess = $event"
 						/>
 
 						<div v-if="revealResult" class="reveal-card" aria-live="polite">
@@ -78,7 +79,7 @@
 								v-if="session.state === 'guessing'"
 								class="button button--primary"
 								type="button"
-								:disabled="!selectedGuess || submitting"
+								:disabled="!selectedGuess || submitting || pendingGuess"
 								@click="submitGuess"
 							>
 								{{ submitting ? "Je gok wordt vastgelegd…" : "Bevestig je gok" }}
@@ -124,6 +125,7 @@ const {
 	continueGame,
 } = useDailyGame();
 const selectedGuess = ref<Coordinates | null>(null);
+const pendingGuess = ref(false);
 
 watch(
 	() => [session.value?.roundIndex, session.value?.rounds[session.value.roundIndex]?.guess],
