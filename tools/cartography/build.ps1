@@ -148,7 +148,9 @@ try {
       "--output=/data/$OutputName",
       "--osm_path=$containerOsmPath",
       "--water_polygons_path=$containerWaterPath",
-      "--bounds=$($contract.bounds -join ',')",
+      "--bounds=$(($contract.bounds | ForEach-Object {
+        $_.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+      }) -join ',')",
       '--minzoom=0',
       "--maxzoom=$($contract.maxzoom)",
       '--tile_warning_size_mb=0.5',
