@@ -62,8 +62,9 @@ jobs:
           GIT_DEFAULT_HASH: sha256
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: package.json
           cache: npm
+      - run: npm run check:toolchain
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
