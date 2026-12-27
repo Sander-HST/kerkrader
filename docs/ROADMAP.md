@@ -74,3 +74,11 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Dependencies:** A1 is merged. Daily challenge publication/scheduling, usage analytics, and production S3/CloudFront permission changes remain outside this milestone.
 - **Status:** A2 application stages are implemented and covered by local DynamoDB/MinIO integration tests. Production Lambda S3 permissions and CloudFront header forwarding remain infrastructure-owner prerequisites; no production deployment is verified.
 
+## 10. Netherlands vector tile foundation
+
+- **Objective:** establish a repeatable nationwide OSM vector-tile build and publish its source-layer contract for downstream cartography work.
+- **Deliverables:** pinned Planetiler profile, Netherlands PMTiles build and manifest, archive/sample validation, range-access smoke test, and ODbL/attribution guidance.
+- **Acceptance criteria:** a verified full Netherlands archive covers all provinces and Wadden Islands; source provenance, actual resource/tile-size metrics, and byte-range access are recorded.
+- **Dependencies:** none for the isolated profile and contract.
+- **Status:** profile, build wrapper, fixture tests, archive validator, and local range server are present. A national build was reported by the user; archive validation and actual-archive range access remain unverified. See [Cartography](CARTOGRAPHY.md).
+
