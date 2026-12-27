@@ -58,3 +58,11 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Dependencies:** content, backend, integration, and authorized deployment milestones.
 - **Status:** not complete; multiple preceding milestones remain partial or unverified.
 
+## 8. Admin portal foundation
+
+- **Objective:** provide a secure administrator entry point and reusable authorization boundary without changing anonymous gameplay.
+- **Deliverables:** static Dutch admin shell and sign-in page; Google OIDC authorization-code flow with PKCE, state, and nonce; encrypted, separate admin session; exact verified-email allowlist; centralized API authorization and CSRF checks.
+- **Acceptance criteria:** only verified allowlisted identities can establish a session; every protected request checks the current allowlist; session tampering/expiry and cross-origin mutations are denied; public static assets contain no private admin data.
+- **Dependencies:** none for application implementation. Production runtime configuration remains an infrastructure-owner follow-up.
+- **Status:** A1 application foundation is implemented and locally tested. Production Google credentials, allowlist, app secret, and Lambda runtime configuration are not provisioned or deployment-verified.
+

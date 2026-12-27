@@ -11,17 +11,13 @@ export default defineNuxtConfig({
 	devtools: { enabled: true },
 	css: ["~/assets/styles/main.css", "~/assets/styles/main.scss"],
 	runtimeConfig: {
-		appSecret: process.env.NUXT_APP_SECRET || "",
-		appURL:
-			process.env.NUXT_APP_URL ||
-			(process.env.NODE_ENV === "production"
-				? "https://kerkrader.nl"
-				: "http://localhost:3000"),
-		adminEmails: process.env.NUXT_ADMIN_EMAILS || "",
+		appSecret: "",
+		appURL: "",
+		adminEmails: "",
 		oauth: {
 			google: {
-				clientId: process.env.NUXT_OAUTH_GOOGLE_CLIENT_ID || "",
-				clientSecret: process.env.NUXT_OAUTH_GOOGLE_CLIENT_SECRET || "",
+				clientId: "",
+				clientSecret: "",
 			},
 		},
 		awsRegion:

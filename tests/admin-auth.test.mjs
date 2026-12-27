@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Configuration } from "openid-client";
+import * as oidc from "openid-client";
 import {
 	assertSameOriginMutation,
 	createGoogleAuthorizationRequest,
+	exchangeGoogleAuthorizationCode,
 	isAdminAllowed,
 	normalizeAdminEmail,
 	parseAdminAllowlist,
 	validateGoogleClaims,
 } from "../server/utils/admin-auth.ts";
+import { startMockOidcProvider } from "./helpers/mock-oidc-provider.mjs";
 
 const clientId = "admin-client";
 const validClaims = {
@@ -30,6 +32,7 @@ test("admin allowlist normalizes exact addresses and fails closed", () => {
 	assert.equal(isAdminAllowed("admin@example.test", ""), false);
 	assert.equal(isAdminAllowed("admin@sub.example.test", "@example.test"), false);
 	assert.equal(isAdminAllowed(" Admin@Example.test ", "admin@example.test"), true);
+	assert.equal(isAdminAllowed("admin@example.test", "other@example.test"), false);
 });
 
 test("Google claims require expected issuer, audience, expiry and verified email", () => {
@@ -56,34 +59,54 @@ test("Google claims require expected issuer, audience, expiry and verified email
 });
 
 test("authorization requests use OIDC scopes, state, nonce and PKCE S256", async () => {
-	const configuration = new Configuration(
-		{
-			issuer: "https://accounts.google.com",
-			authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-			token_endpoint: "https://oauth2.googleapis.com/token",
-			jwks_uri: "https://www.googleapis.com/oauth2/v3/certs",
-			response_types_supported: ["code"],
-			subject_types_supported: ["public"],
-			id_token_signing_alg_values_supported: ["RS256"],
-		},
-		clientId,
-		"test-client-secret",
-	);
-	const { url, transaction } = await createGoogleAuthorizationRequest(
-		configuration,
-		"http://localhost:3000/api/auth/callback",
-	);
-	assert.equal(url.searchParams.get("redirect_uri"), "http://localhost:3000/api/auth/callback");
-	assert.equal(url.searchParams.get("scope"), "openid email profile");
-	assert.equal(url.searchParams.get("response_type"), "code");
-	assert.equal(url.searchParams.get("state"), transaction.state);
-	assert.equal(url.searchParams.get("nonce"), transaction.nonce);
-	assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-	assert.ok(url.searchParams.get("code_challenge"));
-	assert.ok(transaction.state.length >= 32);
-	assert.ok(transaction.nonce.length >= 32);
-	assert.ok(transaction.codeVerifier.length >= 43);
-	assert.ok(transaction.expiresAt > Date.now());
+	const provider = await startMockOidcProvider();
+	try {
+		const configuration = await oidc.discovery(
+			new URL(provider.issuer),
+			"admin-test-client",
+			"test-client-secret",
+			undefined,
+			{ execute: [oidc.allowInsecureRequests] },
+		);
+		const redirectURI = `${provider.issuer}/api/auth/callback`;
+		const { url, transaction } = await createGoogleAuthorizationRequest(
+			configuration,
+			redirectURI,
+		);
+		provider.setTransaction(transaction);
+		assert.equal(url.searchParams.get("redirect_uri"), redirectURI);
+		assert.equal(url.searchParams.get("scope"), "openid email profile");
+		assert.equal(url.searchParams.get("response_type"), "code");
+		assert.equal(url.searchParams.get("state"), transaction.state);
+		assert.equal(url.searchParams.get("nonce"), transaction.nonce);
+		assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+		assert.ok(url.searchParams.get("code_challenge"));
+		assert.ok(transaction.state.length >= 32);
+		assert.ok(transaction.nonce.length >= 32);
+		assert.ok(transaction.codeVerifier.length >= 43);
+		assert.ok(transaction.expiresAt > Date.now());
+
+		const callback = new URL(`${redirectURI}?code=mock-code&state=${transaction.state}`);
+		const tokens = await exchangeGoogleAuthorizationCode(configuration, callback, transaction);
+		assert.equal(tokens.claims().email_verified, true);
+		assert.equal(tokens.claims().email, "admin@example.test");
+		await assert.rejects(
+			exchangeGoogleAuthorizationCode(
+				configuration,
+				new URL(`${redirectURI}?code=mock-code&state=wrong-state`),
+				transaction,
+			),
+		);
+		await assert.rejects(
+			exchangeGoogleAuthorizationCode(
+				configuration,
+				callback,
+				{ ...transaction, nonce: "wrong-nonce" },
+			),
+		);
+	} finally {
+		await provider.close();
+	}
 });
 
 test("mutations require the exact same origin and session CSRF token", () => {

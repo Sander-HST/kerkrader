@@ -18,6 +18,30 @@ The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.
 
 The same file configures the local `church-media` bucket and browser base URL (`http://localhost:9000/church-media`) and includes development-only MinIO root credentials. These credentials are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. No AWS account is needed for local storage.
 
+## Admin sign-in
+
+Admin routes are a public static shell; identity and protected responses are loaded only from Nitro API routes after hydration. Local gameplay keeps using its separate `kerkrader_session` cookie.
+
+Admin authentication uses `openid-client` for Google's OpenID Connect authorization-code flow. It requests only `openid email profile`; the library validates the authorization response, state, PKCE verifier, ID-token signature, issuer, audience, expiry, and nonce. The server additionally requires `email_verified === true`, normalizes the verified email, and compares it to the exact comma-separated `NUXT_ADMIN_EMAILS` allowlist on sign-in and every admin API request. An empty allowlist denies all access.
+
+Configure local admin sign-in in the untracked `.env` file:
+
+| Variable | Local value |
+| --- | --- |
+| `NUXT_APP_URL` | `http://localhost:3000` |
+| `NUXT_APP_SECRET` | A private random secret of at least 32 characters; use 32 random bytes encoded as hex. |
+| `NUXT_OAUTH_GOOGLE_CLIENT_ID` | The client ID from the local Google OAuth client. |
+| `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | The secret from the local Google OAuth client. |
+| `NUXT_ADMIN_EMAILS` | The exact administrator email address or addresses, separated by commas. Do not use domain wildcards. |
+
+For example, generate a local secret with `openssl rand -hex 32`. The checked-in `.env.example` leaves all credentials and the allowlist blank. Never place a real email address or OAuth credential in tracked files. Nuxt keeps `appSecret` in private runtime configuration; `server/utils/admin-auth.ts` passes it to H3's sealed session cookie. Nuxt's generated app secret is 32 random bytes (64 hex characters), and H3 requires at least 32 password characters for session sealing. Configure the same stable secret for all instances of an environment.
+
+In Google Cloud Console, create a separate OAuth client of type **Web application** for local development and production. Add the exact authorized redirect URI `http://localhost:3000/api/auth/callback` to the local client and `https://kerkrader.nl/api/auth/callback` to the production client. Keep both client secrets in the appropriate untracked local environment or server runtime configuration, never in source control. The callback and sign-in endpoints remain under `/api/auth/*`.
+
+`NUXT_APP_SECRET`, OAuth credentials, and `NUXT_ADMIN_EMAILS` are not required to build the static shell or Lambda artifact. Authentication fails closed when the session secret or Google credentials are missing. Admin cookies are encrypted and HttpOnly, Secure in production, SameSite=Lax, limited to eight hours, and distinct from the anonymous game cookie. Mutating admin requests, including logout, require the exact configured same-origin `Origin` and the session's CSRF token.
+
+Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, and the `Origin` header. The current CloudFront configuration already has those forwarding and cache settings. Public static routing must continue serving `/admin` and `/admin/inloggen` as `index.html`; it must not invoke SSR or fetch private admin data. No Terraform or live AWS configuration is changed here.
+
 ## Start the local database and app
 
 ```powershell
@@ -67,7 +91,15 @@ The fixed object key is also the cache identity; publish changed media under a n
 npm run test:game
 ```
 
-Runs game/date/geometry/session tests without Docker. To run the DynamoDB Local integration test, start Compose and initialize the table first:
+Runs game/date/geometry/session tests without Docker.
+
+Admin authentication and authorization tests, including a local mock OIDC provider, run without Docker:
+
+```powershell
+npm run test:admin
+```
+
+To run the DynamoDB Local integration test, start Compose and initialize the table first:
 
 ```powershell
 docker compose up -d
@@ -75,7 +107,7 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs both groups and therefore requires DynamoDB Local. Integration tests create and remove uniquely named test tables and run a temporary Nuxt server:
+`npm test` runs the game, admin, and DynamoDB test groups and therefore requires DynamoDB Local. Database integration tests create and remove uniquely named test tables and run a temporary Nuxt server:
 
 ```powershell
 npm test

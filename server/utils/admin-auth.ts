@@ -53,8 +53,8 @@ type RuntimeAuthConfig = {
 
 let googleConfiguration: Promise<oidc.Configuration> | undefined;
 
-function authConfig(): RuntimeAuthConfig {
-	return useRuntimeConfig() as RuntimeAuthConfig;
+function authConfig(event?: H3Event): RuntimeAuthConfig {
+	return useRuntimeConfig(event) as RuntimeAuthConfig;
 }
 
 function publicOrigin(config: RuntimeAuthConfig): URL {
@@ -78,8 +78,13 @@ function publicOrigin(config: RuntimeAuthConfig): URL {
 }
 
 function sessionConfig(event: H3Event, maxAge: number) {
-	const config = authConfig();
-	if (typeof config.appSecret !== "string" || config.appSecret.length < 32) {
+	const config = authConfig(event);
+	const configuredSecret = process.env.NUXT_APP_SECRET;
+	if (
+		typeof config.appSecret !== "string" ||
+		config.appSecret.length < 32 ||
+		config.appSecret !== configuredSecret
+	) {
 		throw createError({ statusCode: 503, statusMessage: "Admin authentication is unavailable." });
 	}
 	const secure =
@@ -205,8 +210,20 @@ export async function createGoogleAuthorizationRequest(
 	};
 }
 
-async function googleClient(): Promise<oidc.Configuration> {
-	const { clientId, clientSecret } = authConfig().oauth.google;
+export function exchangeGoogleAuthorizationCode(
+	configuration: oidc.Configuration,
+	callbackURL: URL,
+	transaction: OAuthTransaction,
+) {
+	return oidc.authorizationCodeGrant(configuration, callbackURL, {
+		expectedState: transaction.state,
+		expectedNonce: transaction.nonce,
+		pkceCodeVerifier: transaction.codeVerifier,
+	});
+}
+
+async function googleClient(event: H3Event): Promise<oidc.Configuration> {
+	const { clientId, clientSecret } = authConfig(event).oauth.google;
 	if (!clientId || !clientSecret) {
 		throw createError({ statusCode: 503, statusMessage: "Google sign-in is not configured." });
 	}
@@ -223,9 +240,9 @@ async function googleClient(): Promise<oidc.Configuration> {
 
 export async function beginGoogleSignIn(event: H3Event): Promise<URL> {
 	setHeader(event, "Cache-Control", "no-store");
-	const settings = authConfig();
+	const settings = authConfig(event);
 	const callbackURL = new URL("/api/auth/callback", publicOrigin(settings));
-	const configuration = await googleClient();
+	const configuration = await googleClient(event);
 	const { url, transaction } = await createGoogleAuthorizationRequest(
 		configuration,
 		callbackURL.href,
@@ -239,7 +256,7 @@ export async function finishGoogleSignIn(
 	event: H3Event,
 ): Promise<{ identity: AdminIdentity; csrfToken: string }> {
 	setHeader(event, "Cache-Control", "no-store");
-	const settings = authConfig();
+	const settings = authConfig(event);
 	const callbackURL = new URL("/api/auth/callback", publicOrigin(settings));
 	const requestURL = getRequestURL(event);
 	callbackURL.search = requestURL.search;
@@ -258,12 +275,12 @@ export async function finishGoogleSignIn(
 		throw createError({ statusCode: 401, statusMessage: "Sign-in session expired." });
 	}
 
-	const configuration = await googleClient();
-	const tokens = await oidc.authorizationCodeGrant(configuration, callbackURL, {
-		expectedState: transaction.state,
-		expectedNonce: transaction.nonce,
-		pkceCodeVerifier: transaction.codeVerifier,
-	});
+	const configuration = await googleClient(event);
+	const tokens = await exchangeGoogleAuthorizationCode(
+		configuration,
+		callbackURL,
+		transaction,
+	);
 	const identity = validateGoogleClaims(
 		tokens.claims(),
 		settings.oauth.google.clientId,
@@ -297,7 +314,7 @@ export async function requireAdmin(event: H3Event): Promise<AdminPrincipal> {
 		throw createError({ statusCode: 401, statusMessage: "Admin session expired." });
 	}
 
-	const settings = authConfig();
+	const settings = authConfig(event);
 	if (!isAdminAllowed(identity.email, settings.adminEmails)) {
 		await session.clear();
 		throw createError({ statusCode: 403, statusMessage: "Admin access is forbidden." });
