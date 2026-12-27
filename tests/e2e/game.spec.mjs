@@ -1,6 +1,64 @@
 import { test, expect } from "@playwright/test";
 import { churches } from "../../scripts/church-seed-data.mjs";
 
+test("double-click never changes the draft between clicks", async ({ page }) => {
+	const tileFixture = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#d9d8cf"/></svg>';
+	await page.route("https://server.arcgisonline.com/**", (route) =>
+		route.fulfill({ status: 200, contentType: "image/svg+xml", body: tileFixture }),
+	);
+	await page.goto("/");
+	await page.getByRole("link", { name: "Speel de dagelijkse uitdaging." }).click();
+	const map = page.locator(".game-map .leaflet-container");
+	const marker = map.locator(".game-map__guess-pin");
+	const submit = page.getByRole("button", { name: "Bevestig je gok" });
+	await expect(page.getByRole("heading", { name: "Waar staat deze kerk?" })).toBeVisible();
+	await expect(map.locator(".leaflet-tile-loaded").first()).toBeVisible();
+	await map.scrollIntoViewIfNeeded();
+
+	async function exerciseDoubleClick(existingGuess) {
+		const box = await map.boundingBox();
+		if (!box) throw new Error("Map was not visible.");
+		const x = box.x + 250;
+		const y = box.y + 180;
+		const draft = await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"));
+		const markerStyle = existingGuess ? await marker.getAttribute("style") : null;
+		await page.evaluate(() => {
+			window.draftWrites = [];
+			const setItem = Storage.prototype.setItem;
+			const removeItem = Storage.prototype.removeItem;
+			Storage.prototype.setItem = function (key, value) {
+				if (key === "kerkrader.daily-draft.v2") window.draftWrites.push(value);
+				return setItem.call(this, key, value);
+			};
+			Storage.prototype.removeItem = function (key) {
+				if (key === "kerkrader.daily-draft.v2") window.draftWrites.push(null);
+				return removeItem.call(this, key);
+			};
+		});
+		await page.mouse.move(x, y);
+		await page.mouse.down({ clickCount: 1 });
+		await page.mouse.up({ clickCount: 1 });
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
+		if (existingGuess) await expect(marker).toHaveAttribute("style", markerStyle);
+		await expect(submit)[existingGuess ? "toBeEnabled" : "toBeDisabled"]();
+		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
+		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
+		await page.mouse.down({ clickCount: 2 });
+		await page.mouse.up({ clickCount: 2 });
+		await page.waitForTimeout(800);
+		await expect(marker).toHaveCount(existingGuess ? 1 : 0);
+		expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBe(draft);
+		expect(await page.evaluate(() => window.draftWrites)).toEqual([]);
+	}
+
+	await exerciseDoubleClick(false);
+	await map.click({ position: { x: 120, y: 180 } });
+	await expect(submit).toBeEnabled();
+	await expect(marker).toHaveCount(1);
+	await exerciseDoubleClick(true);
+});
+
 test("plays, restores, and replays the daily challenge", async ({ page }) => {
 	const tileFixture = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#d9d8cf"/></svg>';
 	await page.route("https://server.arcgisonline.com/**", (route) =>
