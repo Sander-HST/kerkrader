@@ -1,9 +1,10 @@
 name: Validate
 
 on:
+  workflow_call:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "release/*"]
 
 permissions:
   contents: read
@@ -19,6 +20,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: bash tests/verify-release.test.sh
       - run: npm ci
       - run: docker compose up -d
       - run: npm run db:init

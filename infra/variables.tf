@@ -47,21 +47,27 @@ variable "api_throttling_rate_limit" {
 }
 
 variable "dynamodb_max_read_request_units" {
-  description = "Maximum on-demand read request units per second for the churches table."
+  description = "Maximum on-demand read request units per second per table."
   type        = number
   default     = 1000
 }
 
 variable "dynamodb_max_write_request_units" {
-  description = "Maximum on-demand write request units per second for the churches table."
+  description = "Maximum on-demand write request units per second per table."
   type        = number
   default     = 1000
 }
 
 variable "dynamodb_churches_table_name" {
-  description = "Name of the sole churches table."
+  description = "Name of the church catalog table."
   type        = string
   default     = "churches"
+}
+
+variable "dynamodb_sessions_table_name" {
+  description = "Name of the authoritative game session table."
+  type        = string
+  default     = "game-sessions"
 }
 
 variable "log_retention_days" {
@@ -79,7 +85,7 @@ variable "monthly_budget_amount" {
 variable "budget_alert_email" {
   description = "Email address subscribed to AWS Budget alerts; confirm the subscription."
   type        = string
-  default     = "alerts@example.com"
+  sensitive   = true
 }
 
 variable "budget_alert_thresholds" {
@@ -88,21 +94,15 @@ variable "budget_alert_thresholds" {
   default     = [50, 80, 100]
 }
 
-variable "github_repository" {
-  description = "GitHub repository allowed to assume the deployment role, in owner/name format."
-  type        = string
-  default     = "Sander-HST/kerkrader"
-}
-
-variable "github_deployment_environment" {
-  description = "GitHub Actions environment allowed to assume the deployment role after approval."
-  type        = string
-  default     = "production"
-}
-
 variable "github_oidc_provider_arn" {
   description = "ARN of the account's pre-created token.actions.githubusercontent.com OIDC provider."
   type        = string
+}
+
+variable "github_oidc_subject" {
+  description = "Complete immutable repository/environment OIDC subject issued by GitHub."
+  type        = string
+  default     = "repo:Sander-HST@244898903/kerkrader@1486887807:environment:production"
 }
 
 variable "terraform_state_bucket" {

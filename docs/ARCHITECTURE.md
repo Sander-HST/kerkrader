@@ -33,7 +33,7 @@ flowchart LR
   end
 ```
 
-Local gameplay requires DynamoDB Local. The production diagram describes the target; the session table and permissions are not yet provisioned in Terraform.
+Local gameplay requires DynamoDB Local. The production diagram describes the target; the session table and permissions are defined in Terraform but are not yet provisioned in AWS.
 
 ## Responsibilities and boundaries
 
@@ -72,20 +72,20 @@ Map tile URL and attribution are build-time `VITE_MAP_TILE_URL` and `VITE_MAP_TI
 ## Local and production data configuration
 
 - **Local:** Docker Compose runs DynamoDB Local on `http://localhost:8000` and MinIO's S3-compatible API on `http://localhost:9000`, each with persistent named storage. `npm run db:init` creates the churches and sessions tables and enables session TTL; `npm run db:seed` upserts the five local records.
-- **Production target:** Terraform defines the church table and private media bucket, but does not yet define the session table, TTL, or required Lambda access to it. Those are mandatory follow-up infrastructure changes before deployment. No server-side media operation exists.
+- **Production target:** Terraform defines the church and game-sessions tables, session TTL, scoped Lambda read/write access, and private media bucket. Production provisioning and content are still required. No server-side media operation exists.
 - **Media object keys:** store relative keys such as `media/churches/{opaque-id}/original.webp` and `media/churches/{opaque-id}/thumbnail.webp` in church records, not absolute image URLs. The opaque ID must not encode a church, location, or challenge answer. Do not put answer-identifying values in object metadata. The frontend deployment bucket and workflow are not media upload mechanisms.
 - **Uploads:** local sample media can be uploaded through the MinIO console; production uploads require a separately authorized operator identity with object-level permissions scoped to the media bucket. The Terraform-managed frontend deployment role can manage media-bucket configuration but has no object write/delete actions. See [Development](DEVELOPMENT.md) for the upload workflow.
 
 ## Deployment boundaries
 
-Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static and media origins, CloudFront routing (`/media/*` to media and `/api/*` to API Gateway), Route 53, and ACM in `us-east-1`. GitHub Actions uses OIDC to obtain AWS credentials, builds Lambda and static artifacts, plans in one job, then applies that plan and publishes the frontend in a separate job. Terraform state uses a separately bootstrapped S3 bucket.
+Terraform under `infra/` describes API Gateway HTTP API to one Nitro Lambda, separate private S3 static and media origins, CloudFront routing (`/media/*` to media and `/api/*` to API Gateway), Route 53, and ACM in `us-east-1`. GitHub Actions accepts only an explicitly selected version on its matching release branch, validates the commit, uses OIDC to obtain AWS credentials, builds Lambda and static artifacts, plans in one job, then applies that exact saved plan and publishes the frontend in a separate job. The plan and matching build outputs are transferred via the private state bucket. See [Deployment](DEPLOYMENT.md). Terraform state uses a separately bootstrapped S3 bucket.
 
 These are configured deployment artifacts only. Do not infer that production is deployed or modify/provision live resources without explicit authorization.
 
 ## Verified implementation snapshot
 
 - **Implemented:** API-backed local game, server-authoritative sessions and scoring, local seed/init scripts, relative media keys, and DynamoDB Local integration tests.
-- **Incomplete:** production session-table infrastructure, production content and deployment verification.
+- **Incomplete:** production content, provisioning, and deployment verification.
 - **Not verified:** live AWS resource provisioning, production deployment, production data, and runtime behavior after deployment.
 
 The provisional exponential score curve is capped at 1,000 per round. Five local seed records rotate deterministically by date but repeat as a small catalog.

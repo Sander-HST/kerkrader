@@ -115,7 +115,7 @@ terraform -chdir=infra validate
 
 The checked-in `infra/.terraform.lock.hcl` pins provider selections for local validation and CI. Update it deliberately when changing providers.
 
-The CI workflow runs these application checks, DynamoDB Local integration, deployment builds, and Terraform validation. The production workflow has separate AWS authorization and deployment steps; do not invoke it or apply infrastructure without explicit approval.
+The CI workflow runs these application checks, DynamoDB Local integration, deployment builds, and Terraform validation. The production workflow has explicit stable release version selection and separate AWS authorization and deployment steps. See [Deployment](DEPLOYMENT.md) for the first authorized bootstrap and release procedure; do not invoke it or apply infrastructure without explicit approval.
 
 ## Troubleshooting
 
@@ -128,5 +128,5 @@ The CI workflow runs these application checks, DynamoDB Local integration, deplo
 - **Integration test cannot run without local mode:** `test:db` intentionally fails unless the local-mode flag and endpoint are configured. Do not point it at production.
 - **Map is blank or imagery terms differ:** check the build-time tile URL and matching attribution. The default Esri imagery endpoint may be subject to provider terms, attribution, rate limits, and availability.
 - **Terraform version mismatch:** use Terraform 1.17.x, as required by the infrastructure version constraint.
-- **Terraform initialization asks for a backend:** use the documented `-backend=false` validation command. Production deployment requires a separately bootstrapped state bucket and authorized workflow inputs; do not work around missing production configuration by applying locally.
+- **Terraform initialization asks for a backend:** use the documented `-backend=false` validation command. Production deployment requires a separately bootstrapped state bucket and authorized workflow inputs; follow the documented, explicitly authorized local bootstrap procedure in [Deployment](DEPLOYMENT.md).
 

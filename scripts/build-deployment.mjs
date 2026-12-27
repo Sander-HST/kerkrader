@@ -27,6 +27,13 @@ const result = spawnSync(process.execPath, [nuxtCli, build.command], {
 	stdio: "inherit",
 	env: {
 		...process.env,
+		// Never bake local database or development controls into deployment builds.
+		NUXT_DYNAMODB_ENDPOINT: "",
+		DYNAMODB_ENDPOINT: "",
+		NUXT_DYNAMODB_USE_LOCAL: "false",
+		DYNAMODB_USE_LOCAL: "false",
+		NUXT_PUBLIC_MEDIA_BASE_URL: "/",
+		NUXT_PUBLIC_DEV_GAME_RESET_ENABLED: "false",
 		NITRO_OUTPUT_DIR: build.outputDir,
 		NITRO_PRESET: build.preset,
 	},

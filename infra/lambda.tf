@@ -21,8 +21,13 @@ resource "aws_lambda_function" "nitro" {
 
   environment {
     variables = {
-      NUXT_AWS_REGION              = var.aws_region
-      NUXT_DYNAMODB_CHURCHES_TABLE = aws_dynamodb_table.churches.name
+      NUXT_AWS_REGION                    = var.aws_region
+      NUXT_DYNAMODB_CHURCHES_TABLE       = aws_dynamodb_table.churches.name
+      NUXT_DYNAMODB_SESSIONS_TABLE       = aws_dynamodb_table.sessions.name
+      NUXT_DYNAMODB_USE_LOCAL            = "false"
+      NUXT_DYNAMODB_ENDPOINT             = ""
+      NUXT_MEDIA_BUCKET                  = aws_s3_bucket.media.bucket
+      NUXT_PUBLIC_DEV_GAME_RESET_ENABLED = "false"
     }
   }
 

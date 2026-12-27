@@ -32,3 +32,13 @@ output "github_deployment_role_arn" {
   description = "Role ARN to configure as the GitHub Actions AWS role."
   value       = aws_iam_role.github_deploy.arn
 }
+
+output "churches_table_name" {
+  description = "Church catalog table for separately authorized content import."
+  value       = aws_dynamodb_table.churches.name
+}
+
+output "sessions_table_name" {
+  description = "Authoritative game session table with DynamoDB TTL."
+  value       = aws_dynamodb_table.sessions.name
+}

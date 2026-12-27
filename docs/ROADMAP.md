@@ -32,7 +32,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** validated daily challenge and guess endpoints, server-authoritative game transitions/scoring, appropriate repository/data model, explicit public response shapes and error behavior.
 - **Acceptance criteria:** malformed and future-date requests are rejected; clients cannot choose answers/scores or repeat/skip transitions; unrevealed answers remain private; persistence works against local and configured DynamoDB.
 - **Dependencies:** shared contract alignment, content model, and product decisions on session persistence.
-- **Status:** implemented for local DynamoDB. Production needs a sessions table, TTL configuration, and least-privilege Lambda permissions in Terraform before deployment.
+- **Status:** implemented for local DynamoDB. The production sessions table, TTL configuration and scoped Lambda permissions are now defined in Terraform; provisioning is unverified.
 
 ## 5. Frontend/backend integration
 
@@ -48,7 +48,7 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Deliverables:** Lambda build, HTTP API, on-demand DynamoDB, private S3, CloudFront, DNS/TLS, Terraform state configuration, OIDC deployment workflow.
 - **Acceptance criteria:** authorized production deployment creates the intended resources, serves app and API through the custom domain, uses least-privilege IAM, and can be verified with smoke checks and operational alerts.
 - **Dependencies:** backend/frontend integration, release-ready assets and data, separately bootstrapped state and GitHub/AWS configuration, explicit production authorization.
-- **Status:** configured in Terraform and GitHub Actions, but the new session table and permissions are not configured. Live provisioning and deployment have not been verified.
+- **Status:** configured in Terraform and GitHub Actions, including the game sessions table and explicit release-only workflow. Live provisioning and deployment have not been verified.
 
 ## 7. Release readiness
 

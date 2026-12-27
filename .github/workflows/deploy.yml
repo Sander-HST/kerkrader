@@ -1,9 +1,13 @@
 name: Deploy production
+run-name: Deploy ${{ inputs.version }} from ${{ github.ref_name }}
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Stable release tag (e.g. v1.0.0); select the matching release/1.0 branch"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,22 +17,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Validate release branch and tag
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: bash scripts/verify-release.sh "$RELEASE_VERSION" "$GITHUB_REF" "$GITHUB_SHA"
+
+  validate:
+    needs: verify-release
+    uses: ./.github/workflows/validate.yml
+
   plan:
+    needs: validate
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
       id-token: write
+    outputs:
+      bundle_key: ${{ steps.bundle.outputs.key }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-1' }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION || 'eu-west-1' }}
       TF_VAR_github_oidc_provider_arn: ${{ vars.AWS_GITHUB_OIDC_PROVIDER_ARN }}
-      TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL }}
-      TF_VAR_github_repository: Sander-HST/kerkrader
-      TF_VAR_github_deployment_environment: production
+      TF_VAR_github_oidc_subject: ${{ vars.AWS_GITHUB_OIDC_SUBJECT || 'repo:Sander-HST@244898903/kerkrader@1486887807:environment:production' }}
+      TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
       TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -36,9 +67,15 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
+          terraform_wrapper: false
       - run: npm ci
       - run: npm run build:lambda
       - run: npm run generate:static
+      - name: Check production configuration
+        run: |
+          test -n "$TF_STATE_BUCKET"
+          test -n "$TF_VAR_github_oidc_provider_arn"
+          test -n "$TF_VAR_budget_alert_email"
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -46,24 +83,22 @@ jobs:
       - name: Initialize Terraform
         run: >-
           terraform -chdir=infra init -input=false
-          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="bucket=$TF_STATE_BUCKET"
           -backend-config="key=kerkrader/production/terraform.tfstate"
-          -backend-config="region=${{ env.AWS_REGION }}"
+          -backend-config="region=$AWS_REGION"
           -backend-config="encrypt=true"
           -backend-config="use_lockfile=true"
       - name: Create Terraform plan
         run: |
           mkdir -p .deploy
           terraform -chdir=infra plan -input=false -out=../.deploy/tfplan
-      - uses: actions/upload-artifact@v4
-        with:
-          name: production-plan-${{ github.sha }}
-          path: |
-            .deploy/tfplan
-            .output/lambda/
-            .output/static/
-          if-no-files-found: error
-          retention-days: 1
+      - name: Store private plan and matching build artifacts
+        id: bundle
+        run: |
+          key="kerkrader/production/deployments/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/release.tar.gz"
+          tar -czf .deploy/release.tar.gz .deploy/tfplan infra/lambda.zip .output/lambda/server .output/static/public
+          aws s3 cp .deploy/release.tar.gz "s3://$TF_STATE_BUCKET/$key" --sse AES256 --only-show-errors
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
   apply:
     needs: plan
@@ -76,28 +111,37 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-1' }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION || 'eu-west-1' }}
       TF_VAR_github_oidc_provider_arn: ${{ vars.AWS_GITHUB_OIDC_PROVIDER_ARN }}
-      TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL }}
-      TF_VAR_github_repository: Sander-HST/kerkrader
-      TF_VAR_github_deployment_environment: production
+      TF_VAR_github_oidc_subject: ${{ vars.AWS_GITHUB_OIDC_SUBJECT || 'repo:Sander-HST@244898903/kerkrader@1486887807:environment:production' }}
+      TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
       TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      BUNDLE_KEY: ${{ needs.plan.outputs.bundle_key }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
-      - uses: actions/download-artifact@v4
-        with:
-          name: production-plan-${{ github.sha }}
+          terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+      - name: Retrieve exact saved plan and artifacts
+        run: |
+          mkdir -p .deploy
+          aws s3 cp "s3://$TF_STATE_BUCKET/$BUNDLE_KEY" .deploy/release.tar.gz --only-show-errors
+          tar -xzf .deploy/release.tar.gz
       - name: Initialize Terraform
         run: >-
           terraform -chdir=infra init -input=false
-          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="bucket=$TF_STATE_BUCKET"
           -backend-config="key=kerkrader/production/terraform.tfstate"
-          -backend-config="region=${{ env.AWS_REGION }}"
+          -backend-config="region=$AWS_REGION"
           -backend-config="encrypt=true"
           -backend-config="use_lockfile=true"
       - name: Apply approved plan
@@ -108,3 +152,7 @@ jobs:
           aws cloudfront create-invalidation \
             --distribution-id "$(terraform -chdir=infra output -raw cloudfront_distribution_id)" \
             --paths "/*"
+      - name: Check deployed health endpoint
+        run: curl --fail --retry 5 --retry-all-errors --retry-delay 10 --max-time 30 "$(terraform -chdir=infra output -raw site_url)/api/health/database"
+      - name: Remove deployment bundle
+        run: aws s3 rm "s3://$TF_STATE_BUCKET/$BUNDLE_KEY" --only-show-errors
