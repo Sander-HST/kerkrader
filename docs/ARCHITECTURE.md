@@ -79,6 +79,8 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 
 `.env.example` provides local values and development-only MinIO credentials. The frontend appends relative media keys to the public base URL; production requests go through CloudFront and local requests use MinIO's path-style bucket URL. No server-side S3 operation exists yet, so there is no S3 SDK client, S3 endpoint/credential runtime setting, or Lambda S3 permission. Add those only with a real backend operation; use AWS IAM authentication in production and local-only credentials for MinIO if that boundary is introduced.
 
+The photo viewer loads only the current authorized prompt's media. Future-round preloading is deferred because the public game contract does not supply future image keys without revealing prompt information.
+
 Map tile URL and attribution are build-time `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values. Both must match the selected provider's usage and attribution terms. The current default is Esri World Imagery and is not a guarantee of unrestricted production use.
 
 ## Local and production data configuration
