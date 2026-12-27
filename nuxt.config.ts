@@ -7,10 +7,20 @@ export default defineNuxtConfig({
 		"@nuxt/ui",
 		"@nuxtjs/leaflet",
 	],
+	ui: { fonts: false },
 	compatibilityDate: "2025-07-15",
 	devtools: { enabled: true },
 	css: ["~/assets/styles/main.css", "~/assets/styles/main.scss"],
 	runtimeConfig: {
+		appSecret: "",
+		appURL: "",
+		adminEmails: "",
+		oauth: {
+			google: {
+				clientId: "",
+				clientSecret: "",
+			},
+		},
 		awsRegion:
 			process.env.NUXT_AWS_REGION || process.env.AWS_REGION || "eu-west-1",
 		dynamodbEndpoint:
@@ -40,7 +50,8 @@ export default defineNuxtConfig({
 			dir: process.env.NITRO_OUTPUT_DIR || ".output",
 		},
 		prerender: {
-			routes: ["/", "/raad", "/resultaat"],
+			ignore: ["/api/"],
+			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen"],
 		},
 	},
 });

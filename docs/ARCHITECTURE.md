@@ -51,6 +51,14 @@ Local gameplay requires DynamoDB Local. The production diagram describes the tar
 
 The server stores the private catalog IDs, round state, guesses and scores in a separate `game-sessions` DynamoDB table. Version-conditional writes prevent duplicate concurrent transitions. Sessions have a two-day TTL and are rejected after expiry or Amsterdam-day rollover even before DynamoDB removes them. A random bearer token is held in an HttpOnly, SameSite=Strict cookie, Secure in production or over HTTPS; it is never placed in a URL. LocalStorage holds only an unsubmitted marker, scoped to day and round. The five seeded records rotate deterministically and repeat; catalog changes during a day may change newly created challenges.
 
+## Admin authentication boundary
+
+`/admin` and `/admin/inloggen` are prerendered public shells. The admin layout requests `/api/admin/session` only after client hydration; static HTML and assets contain no private admin payload. OAuth start and callback use `/api/auth/google` and `/api/auth/callback`; logout is `POST /api/auth/logout`. Protected admin API handlers must call `requireAdmin(event)` from `server/utils/admin-auth.ts`; that helper verifies the sealed admin session, checks the current exact email allowlist, disables caching, and applies same-origin/CSRF checks to mutations.
+
+Google sign-in uses `openid-client` with authorization code, PKCE S256, state, and nonce. The library verifies the OIDC response and ID-token signature, issuer, audience, and expiry. The application requires the verified Google email claim and exact match against `NUXT_ADMIN_EMAILS` at sign-in and on every protected request. No OAuth tokens are persisted. H3 seals the separate `kerkrader_admin` cookie with private runtime `NUXT_APP_SECRET`; configure at least 32 random characters, preferably 32 random bytes encoded as hex. The admin cookie is HttpOnly, Secure in production, SameSite=Lax and expires within eight hours. The anonymous `kerkrader_session` cookie and game APIs remain separate.
+
+The configured production topology must continue to send `/api/*` to Lambda without caching and forward cookies, query strings, and `Origin`. The existing CloudFront API cache and origin-request policies provide those behaviors. Static `/admin` routes must resolve to their public S3 shell without server rendering or fetching private data. Production Lambda runtime variables and separate Google OAuth clients are documented in [Development](DEVELOPMENT.md); provisioning/configuring them is an infrastructure-owner follow-up, not part of this application change.
+
 ## Runtime configuration
 
 Nuxt runtime config maps environment variables in `nuxt.config.ts`:
@@ -64,6 +72,10 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 | `NUXT_DYNAMODB_SESSIONS_TABLE` / `DYNAMODB_SESSIONS_TABLE` | Sessions table name | Defaults to `game-sessions`. |
 | `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side runtime configuration | Local value is in `.env.example`; no current backend operation reads media objects. |
 | `NUXT_PUBLIC_MEDIA_BASE_URL` | Browser-visible media URL prefix | Local uses `http://localhost:9000/church-media`; production uses the site origin. |
+| `NUXT_APP_URL` | Canonical origin for OAuth callback and same-origin mutation checks | Local defaults to `http://localhost:3000`; production is `https://kerkrader.nl`. |
+| `NUXT_APP_SECRET` | Private H3 sealed-session password for admin authentication | Must be at least 32 characters; use a stable random 32-byte value encoded as hex. |
+| `NUXT_OAUTH_GOOGLE_CLIENT_ID` / `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | Server-only Google OIDC client credentials | Required only when admin sign-in is used. |
+| `NUXT_ADMIN_EMAILS` | Comma-separated exact normalized administrator emails | Missing or empty means no admin is authorized. |
 
 `.env.example` provides local values and development-only MinIO credentials. The frontend appends relative media keys to the public base URL; production requests go through CloudFront and local requests use MinIO's path-style bucket URL. No server-side S3 operation exists yet, so there is no S3 SDK client, S3 endpoint/credential runtime setting, or Lambda S3 permission. Add those only with a real backend operation; use AWS IAM authentication in production and local-only credentials for MinIO if that boundary is introduced.
 

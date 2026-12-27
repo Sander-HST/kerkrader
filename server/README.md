@@ -14,8 +14,14 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 | `POST /api/game/guess` | Validates and scores a guess, revealing that round. |
 | `POST /api/game/next` | Advances a revealed round or completes the game. |
 | `GET /api/game/result` | Returns the completed result. |
+| `GET /api/auth/google` | Starts Google OIDC sign-in with state, nonce, and PKCE S256. |
+| `GET /api/auth/callback` | Validates the OIDC response and establishes an allowlisted admin session. |
+| `POST /api/auth/logout` | Clears the admin session after same-origin and CSRF validation. |
+| `GET /api/admin/session` | Returns the current authorized admin identity and CSRF token. |
 
 The API-backed provider uses an HttpOnly session cookie; unrevealed answers remain server-side.
+
+Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It checks the encrypted admin cookie and the live email allowlist on each request and rejects cross-origin mutations. Admin sessions use the separate `kerkrader_admin` cookie and never reuse the game session or persist OIDC tokens. See [Development](../docs/DEVELOPMENT.md) for the OIDC dependency choice, environment variables, Google Cloud setup, and production forwarding requirements.
 
 ## Data access
 
