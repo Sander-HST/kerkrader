@@ -5,11 +5,12 @@ import { DeleteTableCommand, ResourceNotFoundException } from "@aws-sdk/client-d
 import { client } from "./local-dynamodb.mjs";
 
 const suffix = randomUUID();
-const tables = [`e2e-churches-${suffix}`, `e2e-sessions-${suffix}`];
+const tables = [`e2e-churches-${suffix}`, `e2e-sessions-${suffix}`, `e2e-challenges-${suffix}`];
 const env = {
 	...process.env,
 	NUXT_DYNAMODB_CHURCHES_TABLE: tables[0],
 	NUXT_DYNAMODB_SESSIONS_TABLE: tables[1],
+	NUXT_DYNAMODB_CHALLENGES_TABLE: tables[2],
 	NUXT_PUBLIC_DEV_GAME_RESET_ENABLED: "true",
 };
 
