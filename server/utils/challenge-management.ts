@@ -107,4 +107,3 @@ export function publishedChurchSnapshots(
 	}
 	return snapshot.map(({ roundId: _roundId, sourceVersion: _sourceVersion, ...church }) => church);
 }
-
