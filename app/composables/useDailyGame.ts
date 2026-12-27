@@ -10,6 +10,11 @@ export function clearLocalGameDraft(): void {
 	window.localStorage.removeItem(LEGACY_SESSION_KEY);
 }
 
+function statusCode(error: unknown): number | undefined {
+	return error && typeof error === "object" && "statusCode" in error &&
+		typeof error.statusCode === "number" ? error.statusCode : undefined;
+}
+
 export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	const session = useState<GameSession | null>("daily-game-session", () => null);
 	const initialized = useState<boolean>("daily-game-initialized", () => false);
@@ -106,7 +111,9 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			initialized.value = true;
 		} catch (error) {
 			console.error("De uitdaging kon niet worden geladen.", error);
-			notice.value = "De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
+			notice.value = statusCode(error) === 503
+				? "Er zijn nog niet genoeg beschikbare kerken voor deze uitdaging. Probeer het later opnieuw."
+				: "De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
 		}
 	}
 
@@ -125,7 +132,9 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 
 	async function recover(error: unknown, message: string): Promise<void> {
 		console.error(message, error);
-		notice.value = message;
+		notice.value = statusCode(error) === 503
+			? "Er zijn nog niet genoeg beschikbare kerken voor deze uitdaging. Probeer het later opnieuw."
+			: message;
 		try {
 			const restored = await provider.restoreGame();
 			session.value = restored ? restoreDraft(restored) : null;

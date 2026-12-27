@@ -13,6 +13,7 @@ if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(ur
 
 export const churchesTable = process.env.NUXT_DYNAMODB_CHURCHES_TABLE || process.env.DYNAMODB_CHURCHES_TABLE || "churches";
 export const sessionsTable = process.env.NUXT_DYNAMODB_SESSIONS_TABLE || process.env.DYNAMODB_SESSIONS_TABLE || "game-sessions";
+export const challengesTable = process.env.NUXT_DYNAMODB_CHALLENGES_TABLE || process.env.DYNAMODB_CHALLENGES_TABLE || "daily-challenges";
 export const client = new DynamoDBClient({
 	region: process.env.NUXT_AWS_REGION || process.env.AWS_REGION || "eu-west-1",
 	endpoint,

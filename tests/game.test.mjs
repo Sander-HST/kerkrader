@@ -5,6 +5,13 @@ import { getAmsterdamDate, millisecondsUntilNextAmsterdamDay } from "../app/game
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../app/game/geometry.ts";
 import { isDevGameResetEnabled } from "../server/utils/dev-game-reset.ts";
 import {
+	isValidChallengeDate,
+	parseChallengeRounds,
+	requireChallengeDate,
+	requireChallengeMonth,
+	validateChallengeRoundReferences,
+} from "../server/utils/challenge-validation.ts";
+import {
 	CHURCH_PLACEHOLDER_IMAGE,
 	resolveMediaUrl,
 } from "../app/game/media.ts";
@@ -53,6 +60,41 @@ test("Amsterdam date and countdown roll over at local midnight, including DST", 
 	const dstAfternoon = new Date("2026-03-29T10:00:00.000Z");
 	assert.equal(getAmsterdamDate(dstAfternoon), "2026-03-29");
 	assert.equal(millisecondsUntilNextAmsterdamDay(dstAfternoon), 12 * 60 * 60 * 1000);
+	assert.equal(getAmsterdamDate(new Date("2026-03-28T23:30:00.000Z")), "2026-03-29");
+	assert.equal(getAmsterdamDate(new Date("2026-10-25T23:30:00.000Z")), "2026-10-26");
+});
+
+test("challenge dates are strict calendar dates and use an injected Amsterdam day", () => {
+	assert.equal(isValidChallengeDate("2026-03-29"), true);
+	assert.equal(isValidChallengeDate("2026-02-29"), false);
+	assert.equal(isValidChallengeDate("2026-3-09"), false);
+	assert.equal(requireChallengeDate("2026-03-29", "2026-03-29"), "2026-03-29");
+	assert.equal(requireChallengeDate("2026-03-30", "2026-03-29"), "2026-03-30");
+	assert.throws(() => requireChallengeDate("2026-03-28", "2026-03-29"));
+	assert.equal(requireChallengeMonth("2026-12"), "2026-12");
+	assert.throws(() => requireChallengeMonth("2026-13"));
+});
+
+test("challenge drafts require exactly five safe references and publication requires five unique churches", () => {
+	const rounds = parseChallengeRounds(Array.from({ length: 5 }, (_, index) => ({
+		churchId: `church-${index}`,
+		photoId: null,
+	})));
+	assert.equal(rounds.length, 5);
+	assert.doesNotThrow(() => validateChallengeRoundReferences(rounds));
+	assert.throws(() => parseChallengeRounds(rounds.slice(0, 4)));
+	assert.throws(() => parseChallengeRounds([
+		{ churchId: "church-1", photoId: null, mediaKey: "untrusted" },
+		...rounds.slice(1),
+	]));
+	assert.throws(() => validateChallengeRoundReferences(rounds.map((round, index) => ({
+		...round,
+		churchId: index === 4 ? "church-0" : round.churchId,
+	}))));
+	assert.throws(() => validateChallengeRoundReferences(rounds.map((round, index) => ({
+		...round,
+		churchId: index === 4 ? null : round.churchId,
+	}))));
 });
 
 test("media URLs use relative opaque keys for local and same-origin delivery", () => {

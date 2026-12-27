@@ -14,7 +14,7 @@ From the repository root:
 npm ci
 ```
 
-The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
+The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the tables `churches`, `game-sessions`, and `daily-challenges`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
 The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. The development server refuses to initialize media storage unless local mode is explicitly enabled, preventing accidental AWS access from local development. No AWS account is needed for local storage.
 
@@ -51,13 +51,15 @@ npm run db:seed
 npm run dev
 ```
 
-Open `http://localhost:3000` and sign in to the admin portal, then use **Kerken** to create and edit records and manage photos. The photo picker supports drag-and-drop and multiple files; source, creator, license or permission, attribution, and accessible description are required. The browser accepts JPEG, PNG, and WebP source files up to 40 MiB, applies orientation, scales the longest side to at most 2560 pixels without upscaling, and compresses to WebP below the existing 3 MiB upload limit. The server independently checks the decoded dimensions and actual format, re-encodes WebP original and thumbnail files, and strips image metadata before storage. New catalog records are drafts until they have a primary credited photo and valid coordinates. Seed records retain their existing IDs and placeholder media behavior.
+Open `http://localhost:3000` and sign in to the admin portal, then use **Kerken** to create and edit records and manage photos. Use **Uitdagingen** to choose a current/future date, save a draft with five ordered church references, preview it, validate and publish it. Published dates are immutable; unpublished drafts use optimistic versions. The photo picker supports drag-and-drop and multiple files; source, creator, license or permission, attribution, and accessible description are required. The browser accepts JPEG, PNG, and WebP source files up to 40 MiB, applies orientation, scales the longest side to at most 2560 pixels without upscaling, and compresses to WebP below the existing 3 MiB upload limit. The server independently checks the decoded dimensions and actual format, re-encodes WebP original and thumbnail files, and strips image metadata before storage. New catalog records are drafts until they have a primary credited photo and valid coordinates. Seed records retain their existing IDs and placeholder media behavior; placeholder challenge publication is restricted to these local fixtures.
 
 Uploads stream through the same-origin authenticated Nitro API; the browser never writes to MinIO directly. The request size is bounded while streaming so the raw payload stays below the Lambda synchronous invocation limit after API Gateway encoding. No raw image is stored or made public. Local MinIO initializes the `church-media` bucket and enables anonymous downloads for processed game media; keep this behavior local only. Admin API metadata and mutations require the authorized session, same-origin request, and CSRF token. Browser uploads are same-origin, so no MinIO CORS rule is required.
 
 Processed keys are `media/churches/{opaque-uuid}/original.webp` and `media/churches/{opaque-uuid}/thumbnail.webp`. Each upload gets a fresh random UUID prefix; names, addresses, coordinates, answers, and source metadata never appear in object keys or S3 object metadata. Reordering or removing a photo updates catalog metadata only; existing objects are retained because active game sessions may still reference them.
 
 To verify persistence, upload a photo through the admin UI, restart MinIO with `docker compose restart minio`, then reload the admin page and game. `docker compose down` retains named volumes; do not add `-v` if you want to keep local data. Gameplay and admin integration tests require DynamoDB Local and MinIO.
+
+`npm run db:init` creates the date-keyed `daily-challenges` table idempotently; it does not erase existing drafts or publications. The table uses a string `id` partition key containing `YYYY-MM-DD`, with no TTL or secondary index. Local seed data has no scheduled challenge by default, so daily gameplay continues to exercise the documented deterministic compatibility fallback until a date is published.
 
 The initializer and seed script require explicit local mode and a loopback HTTP endpoint. The npm commands supply these from the local example configuration by default; direct script invocation must provide them explicitly. The seed upserts five stable IDs and does not delete other records. The initializer also creates the `game-sessions` table and enables TTL. Sessions expire after two days or at the next Amsterdam day; the HttpOnly cookie contains the bearer credential. In development, the `NUXT_PUBLIC_DEV_GAME_RESET_ENABLED` feature flag enables **Opnieuw beginnen (ontwikkeling)** on the landing and results pages. The local example sets it to `true`; set it to `false` in `.env` and restart the development server to disable the control and endpoint. Reset clears the browser's session cookie and draft. The endpoint also requires development mode and a loopback DynamoDB Local endpoint; it does not delete church records, media, or the abandoned session, which expires via TTL. Old browser-only mock progress is discarded rather than imported as authoritative state.
 
@@ -86,7 +88,7 @@ npm run test:game
 
 Runs game/date/geometry/session tests without Docker.
 
-Admin authentication, catalog, and media integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
+Admin authentication, catalog, media, and challenge publication integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
 
 ```powershell
 docker compose up -d
@@ -102,11 +104,13 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs the game, admin/media, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media mutation coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
+`npm test` runs the game, admin/media/challenge, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media and challenge draft/publish coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
 
 ```powershell
 npm test
 ```
+
+The production infrastructure owner must provision a separate `daily-challenges` DynamoDB table with String partition key `id`, on-demand billing, and no TTL or secondary index, then grant the Nitro Lambda `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Scan` on that table. Publication also requires `dynamodb:TransactWriteItems` scoped to both the challenge and church tables; the transaction condition-checks all selected churches before publishing. Set the server-only `NUXT_DYNAMODB_CHALLENGES_TABLE` runtime value if the table is not named `daily-challenges`. No Terraform, IAM, or live AWS changes are included here. Until that table is provisioned, production gameplay cannot read its challenge repository; do not treat a missing table as an ordinary missing-date fallback.
 
 For the complete browser journey, install Playwright's Chromium once and run:
 

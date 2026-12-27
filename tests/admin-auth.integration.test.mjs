@@ -20,6 +20,7 @@ import {
 	S3Client,
 } from "@aws-sdk/client-s3";
 import sharp from "sharp";
+import { churches } from "../scripts/church-seed-data.mjs";
 import { startMockOidcProvider } from "./helpers/mock-oidc-provider.mjs";
 
 const dynamodbEndpoint =
@@ -29,6 +30,7 @@ if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].inc
 	throw new Error("Admin integration tests only accept a loopback DynamoDB Local endpoint.");
 }
 const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
+const challengesTable = `test-admin-challenges-${Date.now()}-${process.pid}`;
 const mediaEndpoint =
 	process.env.NUXT_MEDIA_ENDPOINT || process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000";
 const mediaURL = new URL(mediaEndpoint);
@@ -60,6 +62,7 @@ const env = {
 	NUXT_DYNAMODB_ENDPOINT: dynamodbEndpoint,
 	NUXT_DYNAMODB_USE_LOCAL: "true",
 	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
+	NUXT_DYNAMODB_CHALLENGES_TABLE: challengesTable,
 	NUXT_MEDIA_BUCKET: mediaBucket,
 	NUXT_MEDIA_ENDPOINT: mediaEndpoint,
 	NUXT_MEDIA_USE_LOCAL: "true",
@@ -132,6 +135,13 @@ before(async () => {
 		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
 		BillingMode: "PAY_PER_REQUEST",
 	}));
+	await dynamodb.send(new CreateTableCommand({
+		TableName: challengesTable,
+		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+		BillingMode: "PAY_PER_REQUEST",
+	}));
+	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: challengesTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: churchesTable });
 	provider = await startMockOidcProvider({ google: true });
 	const port = await freePort();
@@ -160,6 +170,7 @@ after(async () => {
 	await provider?.close();
 	try {
 		await dynamodb.send(new DeleteTableCommand({ TableName: churchesTable }));
+		await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
 	} finally {
 		dynamodb.destroy();
 	}
@@ -195,6 +206,8 @@ test("admin APIs deny anonymous and game-cookie-only requests without caching", 
 		"/api/admin/session",
 		"/api/admin/churches",
 		"/api/admin/churches/opaque-id",
+		"/api/admin/challenges?month=2026-12",
+		"/api/admin/challenges/2026-12-27",
 	]) {
 		const response = await fetch(`${baseURL}${path}`, {
 			headers: { cookie: "kerkrader_session=anonymous-game-cookie" },
@@ -824,6 +837,161 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 			]);
 		}
 	}
+
+	await Promise.all(churches.map((church) => dynamodbDocument.send(new PutCommand({
+		TableName: churchesTable,
+		Item: church,
+	}))));
+	const challengePhotos = [uploaded.photos[0], multipleUploaded.photos[1]];
+	await dynamodbDocument.send(new PutCommand({
+		TableName: churchesTable,
+		Item: {
+			id: created.id,
+			name: created.name,
+			location: `${created.place}, ${created.country}`,
+			coordinates: created.coordinates,
+			clue: created.clue,
+			historicalDescription: created.historicalDescription,
+			mediaKey: challengePhotos[0].thumbnailKey,
+			enabled: true,
+			management: {
+				status: "available",
+				place: created.place,
+				country: created.country,
+				address: created.address,
+				difficulty: created.difficulty,
+				tags: created.tags,
+				photos: challengePhotos,
+				primaryPhotoId: challengePhotos[0].id,
+				version: 1,
+			},
+		},
+	}));
+	const amsterdamToday = new Intl.DateTimeFormat("sv-SE", {
+		timeZone: "Europe/Amsterdam",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(new Date());
+	const challengeDate = new Date(`${amsterdamToday}T12:00:00.000Z`);
+	challengeDate.setUTCDate(challengeDate.getUTCDate() + 1);
+	const scheduledDate = challengeDate.toISOString().slice(0, 10);
+	const challengeURL = `${baseURL}/api/admin/challenges/${scheduledDate}`;
+	const challengeHeaders = {
+		cookie: adminCookie,
+		origin: baseURL,
+		"x-csrf-token": session.csrfToken,
+		"content-type": "application/json",
+	};
+	const rounds = [
+		...churches.slice(0, 4).map((church) => ({ churchId: church.id, photoId: null })),
+		{ churchId: created.id, photoId: challengePhotos[1].id },
+	];
+	const savedDraft = await fetch(challengeURL, {
+		method: "PUT",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: null, rounds }),
+	});
+	assert.equal(savedDraft.status, 200, output);
+	const draftChallenge = (await savedDraft.json()).challenge;
+	assert.equal(draftChallenge.version, 1);
+	assert.equal(draftChallenge.status, "draft");
+	const staleDraft = await fetch(challengeURL, {
+		method: "PUT",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: 1, rounds }),
+	});
+	assert.equal(staleDraft.status, 200);
+	const updatedDraft = (await staleDraft.json()).challenge;
+	assert.equal(updatedDraft.version, 2);
+	const staleWrite = await fetch(challengeURL, {
+		method: "PUT",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: 1, rounds }),
+	});
+	assert.equal(staleWrite.status, 409);
+
+	const duplicateDate = new Date(challengeDate);
+	duplicateDate.setUTCDate(duplicateDate.getUTCDate() + 1);
+	const duplicateURL = `${baseURL}/api/admin/challenges/${duplicateDate.toISOString().slice(0, 10)}`;
+	const duplicateDraft = await fetch(duplicateURL, {
+		method: "PUT",
+		headers: challengeHeaders,
+		body: JSON.stringify({
+			version: null,
+			rounds: rounds.map((round, index) => ({
+				...round,
+				churchId: index === 4 ? rounds[0].churchId : round.churchId,
+			})),
+		}),
+	});
+	assert.equal(duplicateDraft.status, 200);
+	const duplicateCheck = await fetch(`${duplicateURL}/validate`, {
+		method: "POST",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: 1 }),
+	});
+	assert.equal(duplicateCheck.status, 400);
+	assert.equal((await fetch(`${baseURL}/api/admin/challenges/2026-02-30`, {
+		headers: { cookie: adminCookie },
+	})).status, 400);
+
+	const validation = await fetch(`${challengeURL}/validate`, {
+		method: "POST",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: updatedDraft.version }),
+	});
+	assert.equal(validation.status, 200);
+	assert.deepEqual(await validation.json(), { valid: true });
+	const previewResponse = await fetch(`${challengeURL}/preview`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(previewResponse.status, 200);
+	const preview = await previewResponse.json();
+	assert.equal(preview.rounds.length, 5);
+	assert.equal(preview.rounds[0].clue, churches[0].clue);
+	assert.equal(preview.rounds[0].reveal.name, churches[0].name);
+	const concurrentPublications = await Promise.all([0, 1].map(() => fetch(`${challengeURL}/publish`, {
+		method: "POST",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: updatedDraft.version }),
+	})));
+	assert.deepEqual(concurrentPublications.map((response) => response.status).sort(), [200, 409]);
+	const published = (await concurrentPublications.find((response) => response.status === 200).json()).challenge;
+	assert.equal(published.status, "published");
+	assert.equal(published.version, updatedDraft.version + 1);
+	assert.equal(published.publishedSnapshot.length, 5);
+	assert.deepEqual(published.publishedSnapshot.map((round) => round.id), [...churches.slice(0, 4).map((church) => church.id), created.id]);
+	assert.equal(published.publishedSnapshot[4].mediaKey, challengePhotos[1].thumbnailKey);
+	assert.equal((await fetch(`${challengeURL}/publish`, {
+		method: "POST",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: updatedDraft.version }),
+	})).status, 409);
+	assert.equal((await fetch(challengeURL, {
+		method: "PUT",
+		headers: challengeHeaders,
+		body: JSON.stringify({ version: published.version, rounds }),
+	})).status, 409);
+	const calendar = await fetch(`${baseURL}/api/admin/challenges?month=${scheduledDate.slice(0, 7)}`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(calendar.status, 200);
+	assert.ok((await calendar.json()).entries.some((entry) => entry.date === scheduledDate && entry.status === "published"));
+
+	const usageResponse = await fetch(`${catalogURL}?search=${encodeURIComponent(churches[0].name)}`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(usageResponse.status, 200);
+	const usage = await usageResponse.json();
+	assert.equal(usage.items[0].publishedChallengeCount, 1);
+	assert.equal(usage.items[0].lastPublishedChallengeDate, scheduledDate);
+	const publicDaily = await fetch(`${baseURL}/api/daily`);
+	assert.equal(publicDaily.status, 200);
+	const publicDailyBody = await publicDaily.text();
+	assert.ok(!publicDailyBody.includes(churches[0].name));
+	assert.ok(!publicDailyBody.includes(churches[0].id));
+	assert.ok(!publicDailyBody.includes(String(churches[0].coordinates.lat)));
 
 	const crossOriginLogout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",

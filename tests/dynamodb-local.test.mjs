@@ -4,14 +4,15 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { DeleteTableCommand } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { churches } from "../scripts/church-seed-data.mjs";
 import { client } from "../scripts/local-dynamodb.mjs";
 
 const suffix = `${Date.now()}-${process.pid}`;
 const churchesTable = `test-churches-${suffix}`;
 const sessionsTable = `test-sessions-${suffix}`;
-const env = { ...process.env, NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable, NUXT_DYNAMODB_SESSIONS_TABLE: sessionsTable, NUXT_PUBLIC_DEV_GAME_RESET_ENABLED: "true" };
+const challengesTable = `test-challenges-${suffix}`;
+const env = { ...process.env, NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable, NUXT_DYNAMODB_SESSIONS_TABLE: sessionsTable, NUXT_DYNAMODB_CHALLENGES_TABLE: challengesTable, NUXT_PUBLIC_DEV_GAME_RESET_ENABLED: "true" };
 const db = DynamoDBDocumentClient.from(client);
 let server;
 let base;
@@ -67,7 +68,7 @@ after(async () => {
 		server.kill();
 		await new Promise((resolveExit) => server.once("exit", resolveExit));
 	}
-	for (const tableName of [churchesTable, sessionsTable]) {
+	for (const tableName of [churchesTable, sessionsTable, challengesTable]) {
 		try {
 			await client.send(new DeleteTableCommand({ TableName: tableName }));
 		} catch (error) {
@@ -244,6 +245,7 @@ test("active game rounds retain their church snapshot after catalog edits and ar
 			method: "POST",
 			body: { roundIndex: 0, coordinates: church.coordinates },
 		});
+
 		assert.equal(revealed.response.status, 200);
 		assert.equal(revealed.data.rounds[0].result.churchName, church.name);
 		assert.equal(revealed.data.rounds[0].result.location, church.location);
@@ -264,5 +266,85 @@ test("active game rounds retain their church snapshot after catalog edits and ar
 				":enabled": church.enabled,
 			},
 		}));
+	}
+});
+
+test("published challenge snapshots are shared publicly and remain authoritative for new sessions", async () => {
+	const date = new Intl.DateTimeFormat("sv-SE", {
+		timeZone: "Europe/Amsterdam",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(new Date());
+	const snapshot = churches.map((church, index) => ({
+		...church,
+		roundId: `round-${index + 1}`,
+		...(index === 0 ? { mediaKey: churches[1].mediaKey } : {}),
+	}));
+	await db.send(new PutCommand({
+		TableName: challengesTable,
+		Item: {
+			id: date,
+			status: "published",
+			version: 2,
+			rounds: churches.map((church) => ({ churchId: church.id, photoId: null })),
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+			publishedAt: new Date().toISOString(),
+			publishedSnapshot: snapshot,
+		},
+	}));
+	const original = churches[0];
+	try {
+		const first = await request("/api/daily");
+		const second = await request("/api/daily");
+		assert.equal(first.response.status, 200);
+		assert.deepEqual(first.data, second.data);
+		assert.deepEqual(first.data.churchIds, churches.map((_, index) => `round-${index + 1}`));
+		assert.deepEqual(first.data.prompts.map((prompt) => prompt.clue), snapshot.map((church) => church.clue));
+		assert.equal(first.data.prompts[0].mediaKey, churches[1].mediaKey);
+		const publicPayload = JSON.stringify(first.data);
+		for (const church of churches) {
+			assert.ok(!publicPayload.includes(church.id));
+			assert.ok(!publicPayload.includes(church.name));
+			assert.ok(!publicPayload.includes(String(church.coordinates.lat)));
+			assert.ok(!publicPayload.includes(church.historicalDescription));
+		}
+
+		const started = await request("/api/game/start", { method: "POST" });
+		const cookie = started.response.headers.get("set-cookie").split(";")[0];
+		const gameId = cookie.split("=")[1];
+		const game = (await db.send(new ScanCommand({ TableName: sessionsTable }))).Items.find((item) => item.id === gameId);
+		assert.equal(game.churchSnapshot[0].mediaKey, churches[1].mediaKey);
+		const prompt = await request("/api/game", { cookie });
+		assert.equal(prompt.data.prompt.clue, original.clue);
+		assert.equal(prompt.data.prompt.mediaKey, churches[1].mediaKey);
+
+		await db.send(new UpdateCommand({
+			TableName: churchesTable,
+			Key: { id: original.id },
+			UpdateExpression: "SET #name = :name, #location = :location, coordinates = :coordinates, clue = :clue, historicalDescription = :description, enabled = :enabled",
+			ExpressionAttributeNames: { "#name": "name", "#location": "location" },
+			ExpressionAttributeValues: {
+				":name": "Edited after publication",
+				":location": "Changed place",
+				":coordinates": { lat: 0, lng: 0 },
+				":clue": "Changed clue",
+				":description": "Changed description",
+				":enabled": false,
+			},
+		}));
+		assert.deepEqual((await request("/api/daily")).data.prompts, first.data.prompts);
+		assert.equal((await request("/api/game", { cookie })).data.prompt.clue, original.clue);
+		const reveal = await request("/api/game/guess", {
+			cookie,
+			method: "POST",
+			body: { roundIndex: 0, coordinates: original.coordinates },
+		});
+		assert.equal(reveal.response.status, 200);
+		assert.equal(reveal.data.rounds[0].result.churchName, original.name);
+		assert.deepEqual(reveal.data.rounds[0].result.correctCoordinates, original.coordinates);
+	} finally {
+		await db.send(new PutCommand({ TableName: churchesTable, Item: original }));
 	}
 });

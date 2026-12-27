@@ -1,4 +1,5 @@
 import { getQuery } from "h3";
+import { getPublishedChallengeUsage } from "../../../repositories/challenges";
 import { listChurches } from "../../../repositories/churches";
 import { toChurchAdminView } from "../../../utils/church-management";
 import { requireAdmin } from "../../../utils/admin-auth";
@@ -28,5 +29,19 @@ export default defineEventHandler(async (event) => {
 			(!status || church.status === status))
 		.sort((a, b) => a.name.localeCompare(b.name, "nl"));
 	const start = (page - 1) * limit;
-	return { items: churches.slice(start, start + limit), page, limit, total: churches.length };
+	const items = churches.slice(start, start + limit);
+	const usage = await getPublishedChallengeUsage(event);
+	return {
+		items: items.map((church) => {
+			const publishedUsage = usage.get(church.id);
+			return {
+				...church,
+				publishedChallengeCount: publishedUsage?.count ?? 0,
+				lastPublishedChallengeDate: publishedUsage?.lastDate ?? null,
+			};
+		}),
+		page,
+		limit,
+		total: churches.length,
+	};
 });
