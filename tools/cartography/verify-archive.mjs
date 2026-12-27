@@ -1,0 +1,438 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CONTRACT = path.join(ROOT, 'contract.json');
+const TILE_ID = Buffer.from('PMTiles');
+const TILE_HEADER_SIZE = 127;
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function readHeader(archive) {
+  if (archive.length < TILE_HEADER_SIZE || !archive.subarray(0, 7).equals(TILE_ID)) {
+    fail('Not a PMTiles archive');
+  }
+  if (archive[7] !== 3) fail(`Unsupported PMTiles version ${archive[7]}`);
+
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  const number = (offset) => {
+    const value = view.getBigUint64(offset, true);
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) fail('PMTiles archive section is too large');
+    return Number(value);
+  };
+  return {
+    rootDirectoryOffset: number(8),
+    rootDirectoryLength: number(16),
+    metadataOffset: number(24),
+    metadataLength: number(32),
+    leafDirectoryOffset: number(40),
+    leafDirectoryLength: number(48),
+    tileDataOffset: number(56),
+    tileDataLength: number(64),
+    addressedTilesCount: number(72),
+    tileEntriesCount: number(80),
+    tileContentsCount: number(88),
+    internalCompression: archive[97],
+    tileCompression: archive[98],
+    tileType: archive[99],
+    minzoom: archive[100],
+    maxzoom: archive[101],
+    bounds: [
+      view.getInt32(102, true) / 1e7,
+      view.getInt32(110, true) / 1e7,
+      view.getInt32(106, true) / 1e7,
+      view.getInt32(114, true) / 1e7
+    ]
+  };
+}
+
+function range(archive, offset, length, description) {
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)
+    || offset < 0 || length < 0 || offset + length > archive.length) {
+    fail(`${description} is outside the archive`);
+  }
+  return archive.subarray(offset, offset + length);
+}
+
+function decompress(bytes, compression, description) {
+  try {
+    if (compression === 0 || compression === 3) return bytes;
+    if (compression === 1) return gunzipSync(bytes);
+    if (compression === 2) return brotliDecompressSync(bytes);
+  } catch (error) {
+    fail(`Unable to decompress ${description}: ${error.message}`);
+  }
+  fail(`Unsupported compression ${compression} for ${description}`);
+}
+
+function readVarint(bytes, state) {
+  let value = 0;
+  let multiplier = 1;
+  for (let index = 0; index < 10; index += 1) {
+    if (state.offset >= bytes.length) fail('Truncated PMTiles directory varint');
+    const next = bytes[state.offset];
+    state.offset += 1;
+    value += (next & 0x7f) * multiplier;
+    if (next < 0x80) return value;
+    multiplier *= 128;
+  }
+  fail('Invalid PMTiles directory varint');
+}
+
+function readDirectory(bytes) {
+  const state = { offset: 0 };
+  const count = readVarint(bytes, state);
+  if (count > 20_000_000) fail('Unreasonable PMTiles directory size');
+  const tileIds = [];
+  const runLengths = [];
+  const lengths = [];
+  const offsets = [];
+  let tileId = 0;
+  let previousOffset = 0;
+  let previousLength = 0;
+
+  for (let index = 0; index < count; index += 1) {
+    tileId += readVarint(bytes, state);
+    tileIds.push(tileId);
+  }
+  for (let index = 0; index < count; index += 1) runLengths.push(readVarint(bytes, state));
+  for (let index = 0; index < count; index += 1) lengths.push(readVarint(bytes, state));
+  for (let index = 0; index < count; index += 1) {
+    const encodedOffset = readVarint(bytes, state);
+    const offset = encodedOffset === 0 ? previousOffset + previousLength : encodedOffset - 1;
+    offsets.push(offset);
+    previousOffset = offset;
+    previousLength = lengths[index];
+  }
+  if (state.offset !== bytes.length) fail('Unexpected trailing bytes in PMTiles directory');
+  return tileIds.map((id, index) => ({
+    id,
+    runLength: runLengths[index],
+    length: lengths[index],
+    offset: offsets[index]
+  }));
+}
+
+function tileIdFor(z, x, y) {
+  let index = 0;
+  let currentX = x;
+  let currentY = y;
+  const side = 2 ** z;
+  for (let scale = side / 2; scale >= 1; scale = Math.floor(scale / 2)) {
+    const rx = (currentX & scale) > 0 ? 1 : 0;
+    const ry = (currentY & scale) > 0 ? 1 : 0;
+    index += scale * scale * ((3 * rx) ^ ry);
+    if (ry === 0) {
+      if (rx === 1) {
+        currentX = side - 1 - currentX;
+        currentY = side - 1 - currentY;
+      }
+      [currentX, currentY] = [currentY, currentX];
+    }
+  }
+  return (4 ** z - 1) / 3 + index;
+}
+
+export function tileForCoordinate({ lon, lat, zoom }) {
+  if (lat <= -85.05112878 || lat >= 85.05112878 || lon < -180 || lon > 180) {
+    fail(`Invalid sample coordinate ${lon},${lat}`);
+  }
+  const side = 2 ** zoom;
+  const x = Math.floor(((lon + 180) / 360) * side);
+  const radians = (lat * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2) * side);
+  return { z: zoom, x, y, id: tileIdFor(zoom, x, y) };
+}
+
+function protobufFields(bytes) {
+  const fields = [];
+  const state = { offset: 0 };
+  while (state.offset < bytes.length) {
+    const tag = readVarint(bytes, state);
+    const field = tag >> 3;
+    const wire = tag & 7;
+    if (wire === 0) {
+      fields.push({ field, wire, value: readVarint(bytes, state) });
+    } else if (wire === 2) {
+      const length = readVarint(bytes, state);
+      if (length > bytes.length - state.offset) fail('Truncated vector tile protobuf');
+      fields.push({ field, wire, value: bytes.subarray(state.offset, state.offset + length) });
+      state.offset += length;
+    } else if (wire === 1 || wire === 5) {
+      const length = wire === 1 ? 8 : 4;
+      if (length > bytes.length - state.offset) fail('Truncated vector tile protobuf');
+      fields.push({ field, wire, value: bytes.subarray(state.offset, state.offset + length) });
+      state.offset += length;
+    } else {
+      fail(`Unsupported vector tile protobuf wire type ${wire}`);
+    }
+  }
+  return fields;
+}
+
+function packedVarints(bytes) {
+  const values = [];
+  const state = { offset: 0 };
+  while (state.offset < bytes.length) values.push(readVarint(bytes, state));
+  return values;
+}
+
+function hasValidPolygonGeometry(commands) {
+  const values = packedVarints(commands);
+  let index = 0;
+  let openRing = false;
+  let ringPoints = 0;
+  let closedRing = false;
+  while (index < values.length) {
+    const command = values[index++];
+    const operation = command & 7;
+    const count = command >> 3;
+    if (!count) return false;
+    if (operation === 1) {
+      if (openRing && ringPoints < 3) return false;
+      openRing = true;
+      ringPoints = count;
+      closedRing = false;
+      index += count * 2;
+    } else if (operation === 2) {
+      if (!openRing) return false;
+      ringPoints += count;
+      index += count * 2;
+    } else if (operation === 7) {
+      if (!openRing || ringPoints < 3 || count !== 1) return false;
+      closedRing = true;
+      openRing = false;
+    } else {
+      return false;
+    }
+    if (index > values.length) return false;
+  }
+  return closedRing && !openRing;
+}
+
+function decodeVectorTile(bytes) {
+  const layers = new Map();
+  for (const tileField of protobufFields(bytes)) {
+    if (tileField.field !== 3 || tileField.wire !== 2) continue;
+    const fields = protobufFields(tileField.value);
+    const nameField = fields.find((field) => field.field === 1 && field.wire === 2);
+    if (!nameField) continue;
+    const name = nameField.value.toString('utf8');
+    const keys = fields
+      .filter((field) => field.field === 3 && field.wire === 2)
+      .map((field) => field.value.toString('utf8'));
+    const features = fields
+      .filter((field) => field.field === 2 && field.wire === 2)
+      .map((field) => {
+        const featureFields = protobufFields(field.value);
+        const type = featureFields.find((entry) => entry.field === 3)?.value;
+        const geometry = featureFields.find((entry) => entry.field === 4 && entry.wire === 2)?.value;
+        const tagField = featureFields.find((entry) => entry.field === 2 && entry.wire === 2);
+        const tags = tagField ? packedVarints(tagField.value) : [];
+        const properties = new Set();
+        for (let index = 0; index + 1 < tags.length; index += 2) {
+          if (keys[tags[index]] !== undefined) properties.add(keys[tags[index]]);
+        }
+        return { type, geometry, properties };
+      });
+    layers.set(name, features);
+  }
+  return layers;
+}
+
+function coordinateInside(actual, expected) {
+  return actual[0] <= expected[0] && actual[1] <= expected[1]
+    && actual[2] >= expected[2] && actual[3] >= expected[3];
+}
+
+function quantile(histogram, total, percentile) {
+  const target = Math.max(1, Math.ceil(total * percentile));
+  let seen = 0;
+  for (const [bucket, count] of [...histogram.entries()].sort((a, b) => a[0] - b[0])) {
+    seen += count;
+    if (seen >= target) return (bucket + 1) * 256;
+  }
+  return 0;
+}
+
+function readJson(bytes, description) {
+  try {
+    return JSON.parse(bytes.toString('utf8'));
+  } catch {
+    fail(`${description} is not valid JSON`);
+  }
+}
+
+async function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export async function validateArchive(archivePath, manifestPath, contractPath = DEFAULT_CONTRACT) {
+  const [archive, manifestText, contractText] = await Promise.all([
+    readFile(archivePath),
+    readFile(manifestPath, 'utf8'),
+    readFile(contractPath, 'utf8')
+  ]);
+  const manifest = readJson(Buffer.from(manifestText), 'Build manifest');
+  const contract = readJson(Buffer.from(contractText), 'Layer contract');
+  const header = readHeader(archive);
+
+  if (manifest.schema_version !== contract.schema_version) fail('Manifest schema version does not match the contract');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(manifest.osm?.source_date ?? '')) fail('Manifest has no valid OSM source date');
+  if (!/^[a-f0-9]{64}$/.test(manifest.osm?.sha256 ?? '')) fail('Manifest has no valid OSM SHA-256');
+  if (!/^[a-f0-9]{64}$/.test(manifest.water_polygons?.sha256 ?? '')) fail('Manifest has no valid water-polygons SHA-256');
+  if (manifest.artifact?.size_bytes !== archive.length) fail('Manifest archive size does not match the archive');
+  if (manifest.artifact?.sha256 !== await sha256(archive)) fail('Manifest archive SHA-256 does not match the archive');
+  if (header.tileType !== 1) fail('Archive tiles are not Mapbox vector tiles');
+  if (header.minzoom !== contract.minzoom || header.maxzoom !== contract.maxzoom) {
+    fail(`Archive zoom range ${header.minzoom}-${header.maxzoom} does not match ${contract.minzoom}-${contract.maxzoom}`);
+  }
+  if (!coordinateInside(header.bounds, contract.bounds)) {
+    fail(`Archive bounds ${header.bounds.join(',')} do not cover ${contract.bounds.join(',')}`);
+  }
+
+  const metadataRange = range(archive, header.metadataOffset, header.metadataLength, 'PMTiles metadata');
+  const metadata = readJson(
+    decompress(metadataRange, header.internalCompression, 'PMTiles metadata'),
+    'PMTiles metadata'
+  );
+  if (metadata.version !== contract.schema_version) fail('Archive metadata has the wrong schema version');
+  const layerMetadata = new Map((metadata.vector_layers ?? []).map((layer) => [layer.id, layer]));
+  for (const layerId of Object.keys(contract.layers)) {
+    if (!layerMetadata.has(layerId)) fail(`Archive metadata is missing source layer "${layerId}"`);
+  }
+
+  const wantedTiles = new Map();
+  for (const sample of contract.sample_tiles) {
+    const tile = tileForCoordinate(sample);
+    const samples = wantedTiles.get(tile.id) ?? [];
+    samples.push({ ...sample, tile });
+    wantedTiles.set(tile.id, samples);
+  }
+  const sampleFeatures = new Map();
+  const histogram = new Map();
+  const visitedDirectories = new Set();
+  let tileCount = 0;
+  let maxTileBytes = 0;
+
+  function inspectDirectory(directoryBytes, directoryBase, isRoot) {
+    const directoryKey = `${directoryBase}:${directoryBytes.length}`;
+    if (visitedDirectories.has(directoryKey)) fail('Cyclic or duplicate PMTiles directory reference');
+    visitedDirectories.add(directoryKey);
+    const entries = readDirectory(decompress(directoryBytes, header.internalCompression, 'PMTiles directory'));
+    for (const entry of entries) {
+      if (entry.runLength === 0) {
+        if (isRoot) {
+          const leaf = range(
+            archive,
+            header.leafDirectoryOffset + entry.offset,
+            entry.length,
+            'PMTiles leaf directory'
+          );
+          inspectDirectory(leaf, header.leafDirectoryOffset + entry.offset, false);
+        } else {
+          fail('PMTiles leaf directory contains another leaf pointer');
+        }
+        continue;
+      }
+      const tileBytes = range(
+        archive,
+        header.tileDataOffset + entry.offset,
+        entry.length,
+        'PMTiles tile data'
+      );
+      tileCount += entry.runLength;
+      maxTileBytes = Math.max(maxTileBytes, entry.length);
+      const bucket = Math.floor(entry.length / 256);
+      histogram.set(bucket, (histogram.get(bucket) ?? 0) + entry.runLength);
+      if (entry.length > contract.max_tile_bytes) {
+        fail(`Compressed tile ${entry.id} is ${entry.length} bytes (limit ${contract.max_tile_bytes})`);
+      }
+      for (const [id, samples] of wantedTiles) {
+        if (id >= entry.id && id < entry.id + entry.runLength) {
+          const tile = decompress(tileBytes, header.tileCompression, `tile ${samples[0].name}`);
+          const features = decodeVectorTile(tile);
+          for (const sample of samples) sampleFeatures.set(sample.name, features);
+        }
+      }
+    }
+  }
+
+  const rootDirectory = range(
+    archive,
+    header.rootDirectoryOffset,
+    header.rootDirectoryLength,
+    'PMTiles root directory'
+  );
+  inspectDirectory(rootDirectory, header.rootDirectoryOffset, true);
+  if (tileCount !== header.addressedTilesCount) {
+    fail(`Directory has ${tileCount} addressed tiles; header declares ${header.addressedTilesCount}`);
+  }
+  if (header.tileEntriesCount < 1 || header.tileContentsCount < 1) fail('Archive contains no tile entries');
+
+  for (const sample of contract.sample_tiles) {
+    if (!sampleFeatures.has(sample.name)) fail(`Missing sample tile: ${sample.name}`);
+  }
+  const highZoomFeatures = sampleFeatures.get(contract.high_zoom_sample);
+  for (const [layerId, requirement] of Object.entries(contract.required_high_zoom_features)) {
+    const matching = (highZoomFeatures.get(layerId) ?? []).filter((feature) => {
+      if (feature.type !== ({ point: 1, line: 2, polygon: 3 })[requirement.geometry]) return false;
+      if (requirement.property && !feature.properties.has(requirement.property)) return false;
+      if (requirement.geometry === 'polygon' && !hasValidPolygonGeometry(feature.geometry ?? Buffer.alloc(0))) {
+        return false;
+      }
+      return Boolean(feature.geometry?.length);
+    });
+    if (!matching.length) {
+      fail(`High-zoom sample is missing ${requirement.geometry} feature in "${layerId}"`);
+    }
+  }
+
+  return {
+    archive: path.basename(archivePath),
+    size_bytes: archive.length,
+    addressed_tiles: tileCount,
+    zoom: [header.minzoom, header.maxzoom],
+    bounds: header.bounds,
+    layers: [...layerMetadata.keys()],
+    compressed_tile_bytes: {
+      p50_estimate: quantile(histogram, tileCount, 0.5),
+      p95_estimate: quantile(histogram, tileCount, 0.95),
+      maximum: maxTileBytes,
+      target: contract.max_tile_bytes
+    },
+    verified_samples: contract.sample_tiles.map(({ name }) => name)
+  };
+}
+
+function parseArguments(args) {
+  const options = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const [key, inlineValue] = args[index].split('=', 2);
+    if (!key.startsWith('--')) fail(`Unexpected argument: ${args[index]}`);
+    const value = inlineValue ?? args[index + 1];
+    if (value === undefined) fail(`Missing value for ${key}`);
+    options[key.slice(2)] = value;
+    if (inlineValue === undefined) index += 1;
+  }
+  if (!options.archive || !options.manifest) {
+    fail('Usage: node verify-archive.mjs --archive FILE --manifest FILE [--contract FILE]');
+  }
+  return options;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const options = parseArguments(process.argv.slice(2));
+    const summary = await validateArchive(options.archive, options.manifest, options.contract ?? DEFAULT_CONTRACT);
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  } catch (error) {
+    process.stderr.write(`Archive verification failed: ${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

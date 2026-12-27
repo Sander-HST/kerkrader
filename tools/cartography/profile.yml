@@ -1,0 +1,399 @@
+schema_name: Kerkrader Netherlands
+schema_description: Kerkrader's versioned Netherlands base map and geographic hint layers.
+version: 1.0.0
+attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
+args:
+  osm_path:
+    description: Path to the versioned Netherlands OSM PBF
+    default: data/cartography/netherlands.osm.pbf
+  water_polygons_path:
+    description: Path to the OSM water-polygons-split-3857.zip archive
+    default: data/cartography/water-polygons-split-3857.zip
+  minzoom: 0
+  maxzoom: 16
+  tile_warning_size_mb: 0.5
+sources:
+  osm:
+    type: osm
+    local_path: '${ args.osm_path }'
+    url: geofabrik:netherlands
+  water_polygons:
+    type: shapefile
+    local_path: '${ args.water_polygons_path }'
+    projection: EPSG:3857
+layers:
+  - id: water
+    features:
+      - source: osm
+        geometry: polygon
+        include_when:
+          __any__:
+            natural: water
+            waterway: riverbank
+            landuse: reservoir
+        attributes:
+          - key: class
+            value: water
+          - key: name
+            min_zoom: 12
+      - source: water_polygons
+        geometry: polygon
+        attributes:
+          - key: class
+            value: ocean
+  - id: coastline
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 4
+        include_when:
+          natural: coastline
+        attributes:
+          - key: class
+            value: coastline
+  - id: waterways
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 7
+        include_when:
+          waterway:
+            - river
+            - stream
+            - canal
+            - ditch
+            - drain
+        attributes:
+          - key: class
+            tag_value: waterway
+          - key: name
+            min_zoom: 12
+          - key: intermittent
+            type: boolean
+  - id: landuse
+    features:
+      - source: osm
+        geometry: polygon
+        min_zoom: 7
+        include_when:
+          __any__:
+            landuse:
+              - forest
+              - grass
+              - meadow
+              - farmland
+              - orchard
+              - vineyard
+              - cemetery
+              - quarry
+              - recreation_ground
+              - allotments
+            natural:
+              - wood
+              - scrub
+              - heath
+              - grassland
+        attributes:
+          - key: class
+            coalesce:
+              - tag_value: landuse
+              - tag_value: natural
+          - key: name
+            min_zoom: 12
+  - id: roads
+    features:
+      - source: osm
+        geometry: line
+        include_when:
+          highway:
+            - motorway
+            - trunk
+            - primary
+            - secondary
+            - tertiary
+            - unclassified
+            - residential
+            - living_street
+            - service
+            - track
+            - pedestrian
+            - footway
+            - cycleway
+            - path
+        min_zoom:
+          default_value: 7
+          overrides:
+            10:
+              highway:
+                - tertiary
+                - unclassified
+                - residential
+                - living_street
+            12:
+              highway:
+                - service
+                - track
+                - pedestrian
+                - footway
+                - cycleway
+                - path
+        attributes:
+          - key: class
+            tag_value: highway
+          - key: ref
+            min_zoom: 8
+          - key: oneway
+            type: direction
+          - key: bridge
+            type: boolean
+          - key: tunnel
+            type: boolean
+  - id: rail
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 8
+        include_when:
+          railway:
+            - rail
+            - light_rail
+            - tram
+            - subway
+            - narrow_gauge
+        attributes:
+          - key: class
+            tag_value: railway
+          - key: service
+  - id: settlements
+    tile_post_process:
+      merge_polygons:
+        min_area: 2
+        min_area_at_max_zoom: 0.25
+        tolerance: 1
+        tolerance_at_max_zoom: 0.125
+    features:
+      - source: osm
+        geometry: polygon
+        min_zoom: 7
+        include_when:
+          landuse:
+            - residential
+            - commercial
+            - industrial
+            - retail
+        attributes:
+          - key: class
+            tag_value: landuse
+  - id: buildings
+    features:
+      - source: osm
+        geometry: polygon
+        min_zoom: 14
+        min_size: 0.5
+        min_size_at_max_zoom: 0.125
+        tolerance: 0.25
+        tolerance_at_max_zoom: 0.0625
+        include_when:
+          building: __any__
+        exclude_when:
+          __any__:
+            building:
+              - no
+              - church
+              - cathedral
+              - chapel
+            amenity: place_of_worship
+        attributes:
+          - key: class
+            tag_value: building
+          - key: height
+            type: double
+            min_zoom: 15
+          - key: name
+            min_zoom: 15
+  - id: churches
+    features:
+      - source: osm
+        geometry: any
+        min_zoom: 12
+        min_size: 0.5
+        min_size_at_max_zoom: 0.125
+        tolerance: 0.25
+        tolerance_at_max_zoom: 0.0625
+        include_when:
+          __any__:
+            building:
+              - church
+              - cathedral
+              - chapel
+            __all__:
+              amenity: place_of_worship
+              religion: christian
+        attributes:
+          - key: class
+            value: church
+          - key: building
+          - key: religion
+          - key: denomination
+          - key: name
+          - key: ref
+  - id: religious_sites
+    features:
+      - source: osm
+        geometry: any
+        min_zoom: 12
+        include_when:
+          amenity: place_of_worship
+        exclude_when:
+          __any__:
+            religion: christian
+            building:
+              - church
+              - cathedral
+              - chapel
+        attributes:
+          - key: class
+            value: other_worship_site
+          - key: religion
+          - key: denomination
+          - key: building
+          - key: name
+  - id: boundaries
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 4
+        include_when:
+          boundary: administrative
+        attributes:
+          - key: admin_level
+            type: integer
+          - key: name
+            min_zoom: 5
+          - key: ref
+  - id: place_labels
+    features:
+      - source: osm
+        geometry: point
+        min_zoom: 5
+        include_when:
+          place:
+            - city
+            - town
+            - village
+            - hamlet
+            - suburb
+            - neighbourhood
+            - isolated_dwelling
+            - locality
+        attributes:
+          - key: name
+          - key: name_en
+            tag_value: name:en
+            min_zoom: 10
+          - key: place
+          - key: population
+            type: integer
+            min_zoom: 8
+  - id: street_labels
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 13
+        include_when:
+          highway: __any__
+        exclude_when:
+          name: ''
+        attributes:
+          - key: name
+          - key: class
+            tag_value: highway
+          - key: ref
+  - id: church_labels
+    features:
+      - source: osm
+        geometry: centroid
+        min_zoom: 13
+        include_when:
+          __any__:
+            building:
+              - church
+              - cathedral
+              - chapel
+            __all__:
+              amenity: place_of_worship
+              religion: christian
+        exclude_when:
+          name: ''
+        point_label_grid:
+          pixel_size:
+            maxzoom: 16
+            value: 16
+          limit:
+            maxzoom: 16
+            value: 64
+        attributes:
+          - key: name
+          - key: building
+          - key: religion
+          - key: denomination
+examples:
+  - name: Named church footprint
+    input:
+      source: osm
+      geometry: polygon
+      tags:
+        building: church
+        name: Example Church
+    output:
+      - layer: churches
+        geometry: polygon
+        min_zoom: 12
+        tags:
+          class: church
+          building: church
+          name: Example Church
+      - layer: church_labels
+        geometry: point
+        min_zoom: 13
+        tags:
+          name: Example Church
+          building: church
+  - name: Christian worship site is a church
+    input:
+      source: osm
+      geometry: point
+      tags:
+        amenity: place_of_worship
+        religion: christian
+        name: Example Chapel
+    output:
+      - layer: churches
+        geometry: point
+        min_zoom: 12
+        tags:
+          class: church
+          religion: christian
+          name: Example Chapel
+      - layer: church_labels
+        geometry: point
+        min_zoom: 13
+        tags:
+          name: Example Chapel
+          religion: christian
+  - name: Non-Christian worship site stays separate
+    input:
+      source: osm
+      geometry: polygon
+      tags:
+        amenity: place_of_worship
+        religion: jewish
+        name: Example Synagogue
+    output:
+      - layer: religious_sites
+        geometry: polygon
+        min_zoom: 12
+        tags:
+          class: other_worship_site
+          religion: jewish
+          name: Example Synagogue

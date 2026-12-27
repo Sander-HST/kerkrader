@@ -1,6 +1,6 @@
 # Roadmap and implementation status
 
-This is a status snapshot, not a second task backlog. There are currently no GitHub issues in this repository. Update milestone status when code or project planning changes; do not infer completion from a plan, Terraform configuration, or an unverified deployment.
+This is a status snapshot, not a second task backlog. Update milestone status when code or project planning changes; do not infer completion from a plan, Terraform configuration, or an unverified deployment.
 
 ## 1. Application foundation
 
@@ -65,4 +65,12 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Acceptance criteria:** only verified allowlisted identities can establish a session; every protected request checks the current allowlist; session tampering/expiry and cross-origin mutations are denied; public static assets contain no private admin data.
 - **Dependencies:** none for application implementation. Production runtime configuration remains an infrastructure-owner follow-up.
 - **Status:** A1 application foundation is implemented and locally tested. Production Google credentials, allowlist, app secret, and Lambda runtime configuration are not provisioned or deployment-verified.
+
+## 9. Netherlands vector tile foundation
+
+- **Objective:** establish a repeatable nationwide OSM vector-tile build and publish its source-layer contract for downstream cartography work.
+- **Deliverables:** pinned Planetiler profile, Netherlands PMTiles build and manifest, archive/sample validation, range-access smoke test, and ODbL/attribution guidance.
+- **Acceptance criteria:** a verified full Netherlands archive covers all provinces and Wadden Islands; source provenance, actual resource/tile-size metrics, and byte-range access are recorded.
+- **Dependencies:** none for the isolated profile and contract.
+- **Status:** profile, build wrapper, fixture tests, archive validator, and local range server are present. The national build and actual archive/range evidence have not been verified; see [Cartography](CARTOGRAPHY.md).
 

@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { tileForCoordinate, validateArchive } from '../tools/cartography/verify-archive.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CONTRACT_PATH = path.join(ROOT, 'tools/cartography/contract.json');
+const PROFILE_PATH = path.join(ROOT, 'tools/cartography/profile.yml');
+const CONTRACT = JSON.parse(await readFile(CONTRACT_PATH, 'utf8'));
+
+function varint(value) {
+  const bytes = [];
+  let remaining = value;
+  while (remaining > 0x7f) {
+    bytes.push((remaining & 0x7f) | 0x80);
+    remaining = Math.floor(remaining / 128);
+  }
+  bytes.push(remaining);
+  return Buffer.from(bytes);
+}
+
+function fieldBytes(field, value) {
+  return Buffer.concat([varint((field << 3) | 2), varint(value.length), value]);
+}
+
+function fieldNumber(field, value) {
+  return Buffer.concat([varint(field << 3), varint(value)]);
+}
+
+function packed(values) {
+  return Buffer.concat(values.map(varint));
+}
+
+function geometryCommands(type) {
+  if (type === 3) return [9, 200, 200, 18, 200, 0, 0, 200, 15];
+  if (type === 2) return [9, 200, 200, 10, 200, 0];
+  return [9, 200, 200];
+}
+
+function makeFeature(type) {
+  return Buffer.concat([
+    fieldBytes(2, packed([0, 0])),
+    fieldNumber(3, type),
+    fieldBytes(4, packed(geometryCommands(type)))
+  ]);
+}
+
+function makeLayer(name, type) {
+  const feature = makeFeature(type);
+  const value = fieldBytes(1, Buffer.from('Sample name'));
+  return Buffer.concat([
+    fieldBytes(1, Buffer.from(name)),
+    fieldBytes(2, feature),
+    fieldBytes(3, Buffer.from('name')),
+    fieldBytes(4, value),
+    fieldNumber(5, 4096),
+    fieldNumber(15, 2)
+  ]);
+}
+
+function makeVectorTile() {
+  const geometry = { point: 1, line: 2, polygon: 3 };
+  const layers = Object.entries(CONTRACT.layers).map(([name, type]) => {
+    const tileGeometry = type === 'mixed' ? 'polygon' : type;
+    return fieldBytes(3, makeLayer(name, geometry[tileGeometry]));
+  });
+  return Buffer.concat(layers);
+}
+
+function encodeDirectory(entries) {
+  const ids = [];
+  const runs = [];
+  const lengths = [];
+  const offsets = [];
+  let previousId = 0;
+  for (const entry of entries) {
+    ids.push(entry.id - previousId);
+    previousId = entry.id;
+    runs.push(1);
+    lengths.push(entry.bytes.length);
+    offsets.push(0);
+  }
+  return Buffer.concat([
+    varint(entries.length),
+    packed(ids),
+    packed(runs),
+    packed(lengths),
+    packed(offsets)
+  ]);
+}
+
+function writeHeader(tiles, root, metadata, tileDataOffset) {
+  const header = Buffer.alloc(127);
+  header.write('PMTiles', 0, 'ascii');
+  header[7] = 3;
+  const writeOffset = (offset, value) => header.writeBigUInt64LE(BigInt(value), offset);
+  writeOffset(8, 127);
+  writeOffset(16, root.length);
+  writeOffset(24, 127 + root.length);
+  writeOffset(32, metadata.length);
+  writeOffset(40, tileDataOffset);
+  writeOffset(48, 0);
+  writeOffset(56, tileDataOffset);
+  writeOffset(64, tiles.reduce((sum, tile) => sum + tile.bytes.length, 0));
+  writeOffset(72, tiles.length);
+  writeOffset(80, tiles.length);
+  writeOffset(88, 1);
+  header[97] = 1;
+  header[98] = 1;
+  header[99] = 1;
+  header[100] = CONTRACT.minzoom;
+  header[101] = CONTRACT.maxzoom;
+  const bounds = CONTRACT.bounds;
+  header.writeInt32LE(Math.round(bounds[0] * 1e7), 102);
+  header.writeInt32LE(Math.round(bounds[2] * 1e7), 106);
+  header.writeInt32LE(Math.round(bounds[1] * 1e7), 110);
+  header.writeInt32LE(Math.round(bounds[3] * 1e7), 114);
+  return header;
+}
+
+async function makeArchive(directory) {
+  const ids = new Set(CONTRACT.sample_tiles.map((sample) => tileForCoordinate(sample).id));
+  const tiles = [...ids].sort((a, b) => a - b).map((id) => ({ id, bytes: gzipSync(makeVectorTile()) }));
+  const root = gzipSync(encodeDirectory(tiles));
+  const metadata = gzipSync(Buffer.from(JSON.stringify({
+    name: 'Cartography validator fixture',
+    version: CONTRACT.schema_version,
+    vector_layers: Object.keys(CONTRACT.layers).map((id) => ({ id, fields: {} }))
+  })));
+  const tileDataOffset = 127 + root.length + metadata.length;
+  const archive = Buffer.concat([
+    writeHeader(tiles, root, metadata, tileDataOffset),
+    root,
+    metadata,
+    ...tiles.map((tile) => tile.bytes)
+  ]);
+  const archivePath = path.join(directory, 'fixture.pmtiles');
+  const manifestPath = path.join(directory, 'fixture.manifest.json');
+  await writeFile(archivePath, archive);
+  await writeFile(manifestPath, JSON.stringify({
+    schema_version: CONTRACT.schema_version,
+    osm: { source_date: '2026-12-26', sha256: 'a'.repeat(64) },
+    water_polygons: { sha256: 'b'.repeat(64) },
+    artifact: {
+      size_bytes: archive.length,
+      sha256: createHash('sha256').update(archive).digest('hex')
+    }
+  }));
+  return { archivePath, manifestPath, archive };
+}
+
+test('cartography profile declares every documented contract layer', async () => {
+  const profile = await readFile(PROFILE_PATH, 'utf8');
+  const ids = [...profile.matchAll(/^\s+- id: ([a-z_]+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(ids, Object.keys(CONTRACT.layers));
+  assert.match(profile, new RegExp(`^version: ${CONTRACT.schema_version.replaceAll('.', '\\.')}$`, 'm'));
+});
+
+test('validates PMTiles metadata, full sample coverage, and high-zoom church features', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+
+  const result = await validateArchive(fixture.archivePath, fixture.manifestPath, CONTRACT_PATH);
+  assert.equal(result.addressed_tiles, new Set(CONTRACT.sample_tiles.map((sample) => tileForCoordinate(sample).id)).size);
+  assert.equal(result.zoom[0], CONTRACT.minzoom);
+  assert.equal(result.zoom[1], CONTRACT.maxzoom);
+  assert.equal(result.verified_samples.length, CONTRACT.sample_tiles.length);
+  assert.ok(result.compressed_tile_bytes.maximum <= CONTRACT.max_tile_bytes);
+});
+
+test('range server returns bounded byte ranges without sending the archive', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kerkrader-cartography-range-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = await makeArchive(directory);
+  const server = spawn(process.execPath, [
+    path.join(ROOT, 'tools/cartography/serve.mjs'),
+    '--archive', fixture.archivePath,
+    '--port', '0'
+  ]);
+  t.after(() => server.kill('SIGTERM'));
+  let output = '';
+  server.stdout.setEncoding('utf8');
+  server.stdout.on('data', (chunk) => { output += chunk; });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Range server did not start')), 5000);
+    const check = () => {
+      const match = output.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+      if (match) {
+        clearTimeout(timeout);
+        resolve(Number(match[1]));
+      }
+    };
+    server.stdout.on('data', check);
+    check();
+    server.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Range server exited with status ${code}: ${output}`));
+    });
+  }).then(async (port) => {
+    const response = await fetch(`http://127.0.0.1:${port}/archive.pmtiles`, {
+      headers: { Range: 'bytes=0-126' }
+    });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-range'), `bytes 0-126/${fixture.archive.length}`);
+    assert.equal(response.headers.get('accept-ranges'), 'bytes');
+    assert.equal(response.headers.get('content-length'), '127');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), fixture.archive.subarray(0, 127));
+  });
+});
