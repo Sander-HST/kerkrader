@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -9,6 +9,7 @@ import {
 	DynamoDBClient,
 	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
 import {
 	CreateBucketCommand,
 	DeleteBucketCommand,
@@ -48,6 +49,7 @@ const dynamodb = new DynamoDBClient({
 	region: process.env.NUXT_AWS_REGION || "eu-west-1",
 	credentials: { accessKeyId: "local", secretAccessKey: "local" },
 });
+const dynamodbDocument = DynamoDBDocumentClient.from(dynamodb);
 const env = {
 	...process.env,
 	NUXT_APP_SECRET: "a".repeat(64),
@@ -104,6 +106,21 @@ async function stopNuxt(child) {
 		child.kill();
 		await new Promise((resolveExit) => child.once("exit", resolveExit));
 	}
+}
+
+async function waitForNuxt(child, url) {
+	const deadline = Date.now() + 120_000;
+	while (Date.now() < deadline) {
+		if (child.exitCode !== null) throw new Error(`Nuxt exited: ${output}`);
+		try {
+			const response = await fetch(`${url}/api/admin/session`);
+			if (response.status === 401) return;
+		} catch {
+			// The development server is still starting.
+		}
+		await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+	}
+	throw new Error(`Nuxt did not become ready: ${output}`);
 }
 
 before(async () => {
@@ -287,6 +304,60 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.match(created.id, /^[0-9a-f-]{36}$/);
 	assert.equal(created.enabled, false);
 	assert.equal(created.status, "draft");
+
+	const legacyChurches = [
+		{
+			id: "legacy-available",
+			name: "Legacy Available",
+			location: "Testplaats, Nederland",
+			coordinates: { lat: 52, lng: 5 },
+			clue: "Legacy clue.",
+			historicalDescription: "Legacy description.",
+			mediaKey: "media/churches/legacy-available/thumbnail.webp",
+			enabled: true,
+		},
+		{
+			id: "legacy-archived",
+			name: "Legacy Archived",
+			location: "Otherplaats, Nederland",
+			coordinates: { lat: 53, lng: 6 },
+			clue: "Legacy clue.",
+			historicalDescription: "Legacy description.",
+			mediaKey: "media/churches/legacy-archived/thumbnail.webp",
+			enabled: false,
+		},
+	];
+	await Promise.all(legacyChurches.map((church) => dynamodbDocument.send(new PutCommand({
+		TableName: churchesTable,
+		Item: church,
+	}))));
+
+	const allStatuses = await fetch(`${catalogURL}?status=`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(allStatuses.status, 200);
+	const allStatusList = await allStatuses.json();
+	assert.equal(allStatusList.total, 3);
+	assert.deepEqual(new Set(allStatusList.items.map((church) => church.status)),
+		new Set(["draft", "available", "archived"]));
+	assert.equal(allStatusList.items.find((church) => church.id === "legacy-available")?.legacy, true);
+	assert.equal(allStatusList.items.find((church) => church.id === "legacy-archived")?.legacy, true);
+	const clearedFilters = await fetch(catalogURL, { headers: { cookie: adminCookie } });
+	assert.equal(clearedFilters.status, 200);
+	assert.equal((await clearedFilters.json()).total, 3);
+	for (const [status, id] of [
+		["draft", created.id],
+		["available", "legacy-available"],
+		["archived", "legacy-archived"],
+	]) {
+		const statusResponse = await fetch(`${catalogURL}?status=${status}`, {
+			headers: { cookie: adminCookie },
+		});
+		assert.equal(statusResponse.status, 200);
+		const statusList = await statusResponse.json();
+		assert.equal(statusList.total, 1);
+		assert.equal(statusList.items[0].id, id);
+	}
 
 	const filtered = await fetch(`${catalogURL}?search=Integration+Church&status=draft`, {
 		headers: { cookie: adminCookie },
@@ -546,6 +617,81 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	});
 	assert.equal(removeLastPhoto.status, 200);
 	assert.equal((await removeLastPhoto.json()).photos.length, 0);
+
+	const localPort = await freePort();
+	const localURL = `http://localhost:${localPort}`;
+	const localEnv = {
+		...env,
+		NUXT_APP_URL: localURL,
+		NUXT_MEDIA_BUCKET: "church-media",
+		NUXT_MEDIA_ENDPOINT: "http://localhost:9000",
+		NUXT_IGNORE_LOCK: "1",
+	};
+	let localServer;
+	let localUpload;
+	try {
+		localServer = startNuxt(localPort, localEnv);
+		await waitForNuxt(localServer, localURL);
+		const localChurchURL = `${localURL}/api/admin/churches/${created.id}`;
+		const localPhotoURL = `${localChurchURL}/photos`;
+		const localChurchResponse = await fetch(localChurchURL, { headers: { cookie: adminCookie } });
+		assert.equal(localChurchResponse.status, 200);
+		const localChurch = await localChurchResponse.json();
+		const localPhoto = await sharp({
+			create: { width: 48, height: 36, channels: 3, background: "#657d91" },
+		}).jpeg().toBuffer();
+		const localUploadResponse = await fetch(`${localPhotoURL}?version=${localChurch.version}`, {
+			method: "POST",
+			headers: {
+				cookie: adminCookie,
+				origin: localURL,
+				"x-csrf-token": session.csrfToken,
+				"x-photo-metadata": encodedPhotoMetadata,
+				"content-type": "image/jpeg",
+			},
+			body: localPhoto,
+		});
+		assert.equal(localUploadResponse.status, 200, output);
+		localUpload = await localUploadResponse.json();
+		const localImageURL = `http://localhost:9000/church-media/${localUpload.photos[0].thumbnailKey}`;
+		const localImage = await fetch(localImageURL);
+		assert.equal(localImage.status, 200);
+		assert.match(localImage.headers.get("content-type") ?? "", /image\/webp/);
+		assert.equal((await sharp(Buffer.from(await localImage.arrayBuffer())).metadata()).format, "webp");
+		assert.equal(localUpload.mediaKey, localUpload.photos[0].thumbnailKey);
+
+		await stopNuxt(localServer);
+		localServer = startNuxt(localPort, localEnv);
+		await waitForNuxt(localServer, localURL);
+		const persistedChurch = await fetch(localChurchURL, { headers: { cookie: adminCookie } });
+		assert.equal(persistedChurch.status, 200);
+		assert.equal((await persistedChurch.json()).photos[0].id, localUpload.photos[0].id);
+		const persistedImage = await fetch(localImageURL);
+		assert.equal(persistedImage.status, 200);
+		assert.equal((await sharp(Buffer.from(await persistedImage.arrayBuffer())).metadata()).format, "webp");
+
+		execFileSync("docker", ["compose", "restart", "minio"], { stdio: "pipe" });
+		let restartedImage;
+		for (let attempt = 0; attempt < 40; attempt++) {
+			try {
+				restartedImage = await fetch(localImageURL);
+				if (restartedImage.status === 200) break;
+			} catch {
+				// MinIO is restarting; retry until its persisted bucket is available.
+			}
+			await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+		}
+		assert.equal(restartedImage?.status, 200);
+		assert.equal((await sharp(Buffer.from(await restartedImage.arrayBuffer())).metadata()).format, "webp");
+	} finally {
+		await stopNuxt(localServer);
+		if (localUpload) {
+			await Promise.all([
+				s3.send(new DeleteObjectCommand({ Bucket: "church-media", Key: localUpload.photos[0].originalKey })),
+				s3.send(new DeleteObjectCommand({ Bucket: "church-media", Key: localUpload.photos[0].thumbnailKey })),
+			]);
+		}
+	}
 
 	const crossOriginLogout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",

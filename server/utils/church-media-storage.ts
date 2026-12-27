@@ -8,6 +8,9 @@ import type { H3Event } from "h3";
 
 const config = useRuntimeConfig();
 const local = String(config.mediaUseLocal).toLowerCase() === "true";
+if (import.meta.dev && !local) {
+	throw new Error("NUXT_MEDIA_USE_LOCAL=true is required in development to prevent AWS media access.");
+}
 if (local) {
 	if (!config.mediaEndpoint || !config.mediaAccessKey || !config.mediaSecretKey) {
 		throw new Error("Local MinIO media configuration is incomplete.");

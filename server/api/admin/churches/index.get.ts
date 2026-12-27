@@ -14,9 +14,10 @@ export default defineEventHandler(async (event) => {
 	}
 	const search = typeof query.search === "string" ? query.search.trim().toLocaleLowerCase() : "";
 	const place = typeof query.place === "string" ? query.place.trim().toLocaleLowerCase() : "";
-	const status = query.status;
+	const status = query.status === "" ? undefined : query.status;
 	if (search.length > 120 || place.length > 120 ||
-		(status !== undefined && !["draft", "available", "archived"].includes(String(status)))) {
+		(status !== undefined &&
+			(typeof status !== "string" || !["draft", "available", "archived"].includes(status)))) {
 		throw createError({ statusCode: 400, statusMessage: "Invalid church filters." });
 	}
 	const churches = (await listChurches(event)).map(toChurchAdminView)

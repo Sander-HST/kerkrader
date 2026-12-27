@@ -126,7 +126,13 @@ async function load(nextPage = page.value) {
 	error.value = "";
 	try {
 		const result = await $fetch<ChurchListResponse>("/api/admin/churches", {
-			query: { search: search.value, place: place.value, status: status.value, page: nextPage, limit },
+			query: {
+				search: search.value,
+				place: place.value,
+				...(status.value ? { status: status.value } : {}),
+				page: nextPage,
+				limit,
+			},
 			cache: "no-store",
 		});
 		items.value = result.items;

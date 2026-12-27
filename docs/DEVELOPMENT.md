@@ -16,7 +16,7 @@ npm ci
 
 The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
-The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO root credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. No AWS account is needed for local storage.
+The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. The development server refuses to initialize media storage unless local mode is explicitly enabled, preventing accidental AWS access from local development. No AWS account is needed for local storage.
 
 ## Admin sign-in
 
@@ -102,7 +102,7 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs the game, admin/media, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin and database integration tests create and remove uniquely named temporary tables/buckets and run temporary Nuxt servers:
+`npm test` runs the game, admin/media, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media mutation coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
 
 ```powershell
 npm test
