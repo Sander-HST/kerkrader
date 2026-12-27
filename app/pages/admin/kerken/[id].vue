@@ -91,8 +91,68 @@
 
 			<section class="photo-placeholder" aria-labelledby="photo-heading">
 				<h2 id="photo-heading">Foto's</h2>
-				<p>Je kunt deze conceptgegevens opslaan. Een kerk kan pas nieuw beschikbaar worden gemaakt nadat een geldige, toegeschreven foto is toegevoegd.</p>
-				<p v-if="!isNew && form.legacy">Dit is een bestaand seed-record; de bestaande spelafbeelding blijft behouden.</p>
+				<p>Upload alleen foto's die je mag gebruiken. Verwijderde media blijven bewaard voor bestaande spelrondes.</p>
+				<p v-if="form.legacy && !form.photos.length">Dit bestaande seed-record gebruikt de bestaande spelafbeelding; nieuwe foto's zijn nog niet toegevoegd.</p>
+				<div
+					class="photo-drop"
+					@dragover.prevent
+					@drop.prevent="selectFiles($event.dataTransfer?.files)"
+				>
+					<label>
+						Foto's kiezen of hierheen slepen
+						<input
+							ref="fileInput"
+							type="file"
+							accept="image/jpeg,image/png,image/webp"
+							multiple
+							@change="selectFiles(($event.target as HTMLInputElement).files)"
+						>
+					</label>
+					<p>JPEG, PNG of WebP · maximaal 3 MiB per foto</p>
+				</div>
+
+				<div v-if="selectedPreviews.length" class="photo-preview-grid">
+					<p v-if="isNew" class="photo-preview-grid__notice" role="status">
+						Sla deze kerk eerst op voordat je foto's toevoegt.
+					</p>
+					<fieldset v-for="(preview, index) in selectedPreviews" :key="preview.url">
+						<legend>Foto {{ index + 1 }}: {{ preview.file.name }}</legend>
+						<img :src="preview.url" :alt="`Voorbeeld: ${preview.file.name}`">
+						<label>Bron<input v-model.trim="preview.metadata.source" required maxlength="300"></label>
+						<label>Maker<input v-model.trim="preview.metadata.creator" required maxlength="200"></label>
+						<label>Licentie of toestemming<input v-model.trim="preview.metadata.license" required maxlength="200"></label>
+						<label>Naamsvermelding<input v-model.trim="preview.metadata.attribution" required maxlength="300"></label>
+						<label>Toegankelijke fotobeschrijving<input v-model.trim="preview.metadata.description" required maxlength="300"></label>
+					</fieldset>
+					<button class="button button--primary" type="button" :disabled="uploading || isNew" @click="uploadPhotos">
+						{{ uploading ? `Foto ${uploadIndex} van ${uploadTotal} uploaden…` : `Upload ${selectedPreviews.length} foto('s')` }}
+					</button>
+				</div>
+
+				<ul v-if="form.photos.length" class="photo-list" aria-label="Opgeslagen foto's">
+					<li v-for="(photo, index) in form.photos" :key="photo.id" class="photo-item">
+						<img :src="mediaUrl(photo.thumbnailKey)" :alt="photo.description" loading="lazy">
+						<div class="photo-item__details">
+							<strong>{{ photo.description }}</strong>
+							<span>{{ photo.attribution }} · {{ photo.license }}</span>
+							<label class="photo-primary">
+								<input
+									type="radio"
+									name="primary-photo"
+									:checked="form.primaryPhotoId === photo.id"
+									:disabled="photoSaving"
+									@change="selectPrimary(photo.id)"
+								>
+								Hoofdfoto
+							</label>
+						</div>
+						<div class="photo-item__actions">
+							<button type="button" class="button button--secondary" :disabled="photoSaving || index === 0" :aria-label="`Verplaats ${photo.description} omhoog`" @click="movePhoto(index, -1)">Omhoog</button>
+							<button type="button" class="button button--secondary" :disabled="photoSaving || index === form.photos.length - 1" :aria-label="`Verplaats ${photo.description} omlaag`" @click="movePhoto(index, 1)">Omlaag</button>
+							<button type="button" class="button button--secondary" :disabled="photoSaving" :aria-label="`Verwijder ${photo.description}`" @click="removePhoto(photo)">Verwijderen</button>
+						</div>
+					</li>
+				</ul>
 			</section>
 
 			<div class="editor-actions">
@@ -130,16 +190,51 @@ interface ChurchForm {
 	status: ChurchStatus;
 	version: number;
 	legacy: boolean;
+	mediaKey: string;
+	photos: ChurchPhoto[];
+	primaryPhotoId: string | null;
+}
+
+interface ChurchPhoto {
+	id: string;
+	originalKey: string;
+	thumbnailKey: string;
+	source: string;
+	creator: string;
+	license: string;
+	attribution: string;
+	description: string;
+}
+
+interface PhotoPreview {
+	file: File;
+	url: string;
+	metadata: PhotoMetadata;
+}
+
+interface PhotoMetadata {
+	source: string;
+	creator: string;
+	license: string;
+	attribution: string;
+	description: string;
 }
 
 const route = useRoute();
 const router = useRouter();
+const config = useRuntimeConfig();
 const isNew = computed(() => route.params.id === "nieuw");
 const csrfToken = useState<string>("admin-csrf-token");
 const loading = ref(!isNew.value);
 const saving = ref(false);
+const uploading = ref(false);
+const photoSaving = ref(false);
 const error = ref("");
 const tagsInput = ref("");
+const fileInput = ref<HTMLInputElement | null>(null);
+const selectedPreviews = ref<PhotoPreview[]>([]);
+const uploadIndex = ref(0);
+const uploadTotal = ref(0);
 const form = reactive<ChurchForm>({
 	id: "",
 	name: "",
@@ -154,6 +249,9 @@ const form = reactive<ChurchForm>({
 	status: "draft",
 	version: 0,
 	legacy: false,
+	mediaKey: "",
+	photos: [],
+	primaryPhotoId: null,
 });
 
 definePageMeta({ layout: "admin" });
@@ -162,6 +260,23 @@ const tileUrl = import.meta.env.VITE_MAP_TILE_URL ||
 	"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const attribution = import.meta.env.VITE_MAP_TILE_ATTRIBUTION ||
 	"Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+
+function mediaUrl(key: string): string {
+	const base = String(config.public.mediaBaseUrl || "/").replace(/\/+$/, "");
+	return `${base}/${key}`;
+}
+
+function selectFiles(files: FileList | null | undefined) {
+	if (!files?.length) return;
+	for (const preview of selectedPreviews.value) URL.revokeObjectURL(preview.url);
+	selectedPreviews.value = Array.from(files).map((file) => ({
+		file,
+		url: URL.createObjectURL(file),
+		metadata: { source: "", creator: "", license: "", attribution: "", description: "" },
+	}));
+	if (fileInput.value) fileInput.value.value = "";
+	error.value = "";
+}
 
 function selectCoordinates(event: { latlng?: { lat: number; lng: number } }) {
 	if (!event.latlng) return;
@@ -187,6 +302,10 @@ onMounted(async () => {
 	} finally {
 		loading.value = false;
 	}
+});
+
+onBeforeUnmount(() => {
+	for (const preview of selectedPreviews.value) URL.revokeObjectURL(preview.url);
 });
 
 async function save() {
@@ -239,6 +358,115 @@ async function archive() {
 		error.value = apiError(cause);
 	} finally {
 		saving.value = false;
+	}
+}
+
+function applySavedChurch(church: ChurchForm) {
+	Object.assign(form, {
+		version: church.version,
+		status: church.photos.length === 0 && church.status === "draft"
+			? church.status
+			: form.status,
+		legacy: church.legacy,
+		mediaKey: church.mediaKey,
+		photos: [...church.photos],
+		primaryPhotoId: church.primaryPhotoId,
+	});
+}
+
+function photoUploadURL(version: number): string {
+	const url = new URL(`/api/admin/churches/${route.params.id}/photos`, window.location.origin);
+	url.searchParams.set("version", String(version));
+	return url.toString();
+}
+
+function encodedPhotoMetadata(metadata: PhotoMetadata): string {
+	const bytes = new TextEncoder().encode(JSON.stringify(metadata));
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
+}
+
+async function uploadPhotos() {
+	if (selectedPreviews.value.some((preview) =>
+		Object.values(preview.metadata).some((value) => !value.trim()))) {
+		error.value = "Vul de bron, maker, licentie of toestemming, naamsvermelding en fotobeschrijving voor elke foto in.";
+		return;
+	}
+	error.value = "";
+	uploading.value = true;
+	uploadTotal.value = selectedPreviews.value.length;
+	try {
+		while (selectedPreviews.value.length) {
+			uploadIndex.value = uploadTotal.value - selectedPreviews.value.length + 1;
+			const preview = selectedPreviews.value[0]!;
+			const saved = await $fetch<ChurchForm>(photoUploadURL(form.version), {
+				method: "POST",
+				headers: {
+					"x-csrf-token": csrfToken.value,
+					"x-photo-metadata": encodedPhotoMetadata(preview.metadata),
+					"content-type": preview.file.type,
+				},
+				body: preview.file,
+			});
+			applySavedChurch(saved);
+			URL.revokeObjectURL(preview.url);
+			selectedPreviews.value.shift();
+		}
+	} catch (cause) {
+		error.value = apiError(cause);
+	} finally {
+		uploading.value = false;
+	}
+}
+
+async function updatePhotoOrder(photos: ChurchPhoto[], primaryPhotoId: string | null) {
+	photoSaving.value = true;
+	error.value = "";
+	try {
+		const saved = await $fetch<ChurchForm>(`/api/admin/churches/${route.params.id}/photos`, {
+			method: "PUT",
+			headers: { "x-csrf-token": csrfToken.value },
+			body: {
+				version: form.version,
+				photoIds: photos.map((photo) => photo.id),
+				primaryPhotoId,
+			},
+		});
+		applySavedChurch(saved);
+	} catch (cause) {
+		error.value = apiError(cause);
+	} finally {
+		photoSaving.value = false;
+	}
+}
+
+async function selectPrimary(photoId: string) {
+	await updatePhotoOrder(form.photos, photoId);
+}
+
+async function movePhoto(index: number, offset: number) {
+	const photos = [...form.photos];
+	const destination = index + offset;
+	[photos[index], photos[destination]] = [photos[destination]!, photos[index]!];
+	await updatePhotoOrder(photos, form.primaryPhotoId);
+}
+
+async function removePhoto(photo: ChurchPhoto) {
+	if (!window.confirm("Foto uit deze kerk verwijderen? Het opgeslagen bestand blijft bewaard voor bestaande spelrondes.")) return;
+	photoSaving.value = true;
+	error.value = "";
+	try {
+		const saved = await $fetch<ChurchForm>(`/api/admin/churches/${route.params.id}/photos/${photo.id}`, {
+			method: "DELETE",
+			headers: { "x-csrf-token": csrfToken.value },
+			body: { version: form.version },
+		});
+		applySavedChurch(saved);
+	} catch (cause) {
+		error.value = apiError(cause);
+	} finally {
+		photoSaving.value = false;
 	}
 }
 </script>
@@ -325,6 +553,102 @@ async function archive() {
 	margin-top: 0;
 }
 
+.photo-drop {
+	border: 2px dashed var(--color-border);
+	border-radius: var(--radius-default);
+	padding: 1rem;
+}
+
+.photo-drop label,
+.photo-preview-grid label {
+	display: grid;
+	gap: 0.5rem;
+}
+
+.photo-drop input {
+	display: block;
+	margin-top: 0.75rem;
+}
+
+.photo-preview-grid,
+.photo-list {
+	display: grid;
+	gap: 1rem;
+}
+
+.photo-preview-grid {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+.photo-preview-grid fieldset {
+	display: grid;
+	min-width: 0;
+	gap: 0.75rem;
+	align-content: start;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-default);
+	padding: 1rem;
+}
+
+.photo-preview-grid__notice {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
+.photo-preview-grid img {
+	width: 100%;
+	height: 12rem;
+	object-fit: contain;
+	background: #ece9e3;
+}
+
+.photo-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.photo-item {
+	display: grid;
+	grid-template-columns: 7rem minmax(10rem, 1fr) auto;
+	align-items: center;
+	gap: 1rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-default);
+	padding: 0.75rem;
+}
+
+.photo-item > img {
+	width: 7rem;
+	height: 5rem;
+	object-fit: cover;
+	background: #ece9e3;
+}
+
+.photo-item__details,
+.photo-item__actions {
+	display: grid;
+	gap: 0.5rem;
+}
+
+.photo-item__details span {
+	font-size: 0.9rem;
+}
+
+.photo-primary {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.photo-item__actions {
+	grid-template-columns: repeat(3, auto);
+}
+
+.photo-item__actions button {
+	font: inherit;
+}
+
 .editor-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -333,5 +657,21 @@ async function archive() {
 
 .editor-error {
 	color: #9c2c20;
+}
+
+@media (max-width: 48rem) {
+	.photo-item {
+		grid-template-columns: 5rem 1fr;
+	}
+
+	.photo-item > img {
+		width: 5rem;
+		height: 4rem;
+	}
+
+	.photo-item__actions {
+		grid-column: 1 / -1;
+		grid-template-columns: repeat(3, 1fr);
+	}
 }
 </style>

@@ -9,6 +9,15 @@ import {
 	DynamoDBClient,
 	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
+import {
+	CreateBucketCommand,
+	DeleteBucketCommand,
+	DeleteObjectCommand,
+	GetObjectCommand,
+	ListObjectsV2Command,
+	S3Client,
+} from "@aws-sdk/client-s3";
+import sharp from "sharp";
 import { startMockOidcProvider } from "./helpers/mock-oidc-provider.mjs";
 
 const dynamodbEndpoint =
@@ -18,6 +27,22 @@ if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].inc
 	throw new Error("Admin integration tests only accept a loopback DynamoDB Local endpoint.");
 }
 const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
+const mediaEndpoint =
+	process.env.NUXT_MEDIA_ENDPOINT || process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000";
+const mediaURL = new URL(mediaEndpoint);
+if (mediaURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(mediaURL.hostname)) {
+	throw new Error("Admin integration tests only accept a loopback MinIO endpoint.");
+}
+const mediaBucket = `test-church-media-${Date.now()}-${process.pid}`;
+const s3 = new S3Client({
+	endpoint: mediaEndpoint,
+	forcePathStyle: true,
+	region: process.env.NUXT_AWS_REGION || "eu-west-1",
+	credentials: {
+		accessKeyId: process.env.NUXT_MEDIA_ACCESS_KEY || process.env.MINIO_ROOT_USER || "kerkrader_local",
+		secretAccessKey: process.env.NUXT_MEDIA_SECRET_KEY || process.env.MINIO_ROOT_PASSWORD || "kerkrader_local_dev_only",
+	},
+});
 const dynamodb = new DynamoDBClient({
 	endpoint: dynamodbEndpoint,
 	region: process.env.NUXT_AWS_REGION || "eu-west-1",
@@ -32,6 +57,11 @@ const env = {
 	NUXT_DYNAMODB_ENDPOINT: dynamodbEndpoint,
 	NUXT_DYNAMODB_USE_LOCAL: "true",
 	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
+	NUXT_MEDIA_BUCKET: mediaBucket,
+	NUXT_MEDIA_ENDPOINT: mediaEndpoint,
+	NUXT_MEDIA_USE_LOCAL: "true",
+	NUXT_MEDIA_ACCESS_KEY: process.env.NUXT_MEDIA_ACCESS_KEY || process.env.MINIO_ROOT_USER || "kerkrader_local",
+	NUXT_MEDIA_SECRET_KEY: process.env.NUXT_MEDIA_SECRET_KEY || process.env.MINIO_ROOT_PASSWORD || "kerkrader_local_dev_only",
 };
 let server;
 let baseURL;
@@ -77,6 +107,7 @@ async function stopNuxt(child) {
 }
 
 before(async () => {
+	await s3.send(new CreateBucketCommand({ Bucket: mediaBucket }));
 	await dynamodb.send(new CreateTableCommand({
 		TableName: churchesTable,
 		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
@@ -114,6 +145,19 @@ after(async () => {
 	} finally {
 		dynamodb.destroy();
 	}
+	try {
+		const objects = await s3.send(new ListObjectsV2Command({ Bucket: mediaBucket }));
+		if (objects.Contents?.length) {
+			await Promise.all(objects.Contents.flatMap((object) =>
+				object.Key ? [s3.send(new DeleteObjectCommand({ Bucket: mediaBucket, Key: object.Key }))] : [],
+			));
+		}
+		await s3.send(new DeleteBucketCommand({ Bucket: mediaBucket }));
+	} catch {
+		// The isolated test bucket may not have been created if setup failed.
+	} finally {
+		s3.destroy();
+	}
 });
 
 test("static admin routes render a public shell without private session data", async () => {
@@ -129,7 +173,11 @@ test("static admin routes render a public shell without private session data", a
 });
 
 test("admin APIs deny anonymous and game-cookie-only requests without caching", async () => {
-	for (const path of ["/api/admin/session", "/api/admin/churches"]) {
+	for (const path of [
+		"/api/admin/session",
+		"/api/admin/churches",
+		"/api/admin/churches/opaque-id",
+	]) {
 		const response = await fetch(`${baseURL}${path}`, {
 			headers: { cookie: "kerkrader_session=anonymous-game-cookie" },
 		});
@@ -140,6 +188,11 @@ test("admin APIs deny anonymous and game-cookie-only requests without caching", 
 		(await fetch(`${baseURL}/api/auth/logout`, { method: "POST" })).status,
 		401,
 	);
+	assert.equal((await fetch(`${baseURL}/api/admin/churches/opaque-id/photos`, {
+		method: "POST",
+		headers: { "content-type": "image/png" },
+		body: "untrusted",
+	})).status, 401);
 	const tampered = await fetch(`${baseURL}/api/admin/session`, {
 		headers: { cookie: "kerkrader_admin=tampered" },
 	});
@@ -263,6 +316,178 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.equal(updated.name, updatePayload.name);
 	assert.equal(updated.version, created.version + 1);
 
+	const availableWithoutPhoto = await fetch(churchURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ ...updatePayload, status: "available", version: updated.version }),
+	});
+	assert.equal(availableWithoutPhoto.status, 400);
+
+	const photoURL = `${churchURL}/photos`;
+	const photoMetadata = {
+		source: "Test photo source",
+		creator: "Test creator",
+		license: "Permission granted for this test",
+		attribution: "Photo by Test creator",
+		description: "Front entrance of the test church",
+	};
+	const photoQuery = new URLSearchParams({ version: String(updated.version) });
+	const encodedPhotoMetadata = Buffer.from(JSON.stringify(photoMetadata)).toString("base64");
+	const invalidImage = await fetch(`${photoURL}?${photoQuery}`, {
+		method: "POST",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"x-photo-metadata": encodedPhotoMetadata,
+			"content-type": "image/png",
+		},
+		body: Buffer.from("not a PNG"),
+	});
+	assert.equal(invalidImage.status, 400);
+	const oversizedImage = await fetch(`${photoURL}?${photoQuery}`, {
+		method: "POST",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"x-photo-metadata": encodedPhotoMetadata,
+			"content-type": "image/png",
+		},
+		body: Buffer.alloc(3 * 1024 * 1024 + 1),
+	});
+	assert.equal(oversizedImage.status, 413);
+
+	const cameraPhoto = await sharp({
+		create: { width: 32, height: 24, channels: 3, background: "#86745f" },
+	})
+		.jpeg()
+		.withMetadata({ exif: { IFD0: { Artist: "Private camera identifier" } } })
+		.toBuffer();
+	const uploadResponse = await fetch(`${photoURL}?${photoQuery}`, {
+		method: "POST",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"x-photo-metadata": encodedPhotoMetadata,
+			"content-type": "image/jpeg",
+		},
+		body: cameraPhoto,
+	});
+	assert.equal(uploadResponse.status, 200);
+	const uploaded = await uploadResponse.json();
+	assert.equal(uploaded.photos.length, 1);
+	assert.equal(uploaded.primaryPhotoId, uploaded.photos[0].id);
+	assert.equal(uploaded.version, updated.version + 1);
+	assert.equal(uploaded.photos[0].source, photoMetadata.source);
+	assert.match(uploaded.photos[0].originalKey, /^media\/churches\/[0-9a-f-]{36}\/original\.webp$/);
+	assert.match(uploaded.photos[0].thumbnailKey, /^media\/churches\/[0-9a-f-]{36}\/thumbnail\.webp$/);
+	assert.ok(!JSON.stringify(uploaded).includes("Private camera identifier"));
+
+	const secondPhoto = await sharp({
+		create: { width: 40, height: 28, channels: 3, background: "#526f88" },
+	}).png().toBuffer();
+	const secondPhotoMetadata = { ...photoMetadata, source: "Second archive", description: "A side view of the church" };
+	const encodedSecondPhotoMetadata = Buffer.from(JSON.stringify(secondPhotoMetadata)).toString("base64");
+	const secondUploadResponse = await fetch(`${photoURL}?version=${uploaded.version}`, {
+		method: "POST",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"x-photo-metadata": encodedSecondPhotoMetadata,
+			"content-type": "image/png",
+		},
+		body: secondPhoto,
+	});
+	assert.equal(secondUploadResponse.status, 200);
+	const multipleUploaded = await secondUploadResponse.json();
+	assert.equal(multipleUploaded.photos.length, 2);
+	assert.ok(!output.includes("Private camera identifier"));
+	assert.equal(multipleUploaded.photos[1].source, secondPhotoMetadata.source);
+	assert.equal(multipleUploaded.photos[1].description, secondPhotoMetadata.description);
+	assert.equal(multipleUploaded.primaryPhotoId, uploaded.photos[0].id);
+	assert.notEqual(multipleUploaded.photos[1].id, uploaded.photos[0].id);
+	assert.notEqual(
+		multipleUploaded.photos[1].originalKey.split("/")[2],
+		uploaded.photos[0].originalKey.split("/")[2],
+	);
+
+	const storedOriginal = await s3.send(new GetObjectCommand({
+		Bucket: mediaBucket,
+		Key: uploaded.photos[0].originalKey,
+	}));
+	assert.equal(storedOriginal.ContentType, "image/webp");
+	const sanitizedMetadata = await sharp(Buffer.from(await storedOriginal.Body.transformToByteArray())).metadata();
+	assert.equal(sanitizedMetadata.format, "webp");
+	assert.equal(sanitizedMetadata.exif, undefined);
+	const storedThumbnail = await s3.send(new GetObjectCommand({
+		Bucket: mediaBucket,
+		Key: uploaded.photos[0].thumbnailKey,
+	}));
+	assert.equal(storedThumbnail.ContentType, "image/webp");
+	const sanitizedThumbnail = await sharp(Buffer.from(await storedThumbnail.Body.transformToByteArray())).metadata();
+	assert.equal(sanitizedThumbnail.exif, undefined);
+	assert.equal((await s3.send(new ListObjectsV2Command({ Bucket: mediaBucket }))).Contents?.length, 4);
+
+	const availableResponse = await fetch(churchURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			...updatePayload,
+			status: "available",
+			version: multipleUploaded.version,
+		}),
+	});
+	assert.equal(availableResponse.status, 200);
+	const available = await availableResponse.json();
+	assert.equal(available.status, "available");
+	assert.equal(available.enabled, true);
+
+	const orderResponse = await fetch(photoURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			version: available.version,
+			photoIds: [multipleUploaded.photos[1].id, uploaded.photos[0].id],
+			primaryPhotoId: multipleUploaded.photos[1].id,
+		}),
+	});
+	assert.equal(orderResponse.status, 200);
+	const ordered = await orderResponse.json();
+	assert.equal(ordered.version, available.version + 1);
+	const arbitraryKeyOrder = await fetch(photoURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			version: ordered.version,
+			photoIds: [multipleUploaded.photos[1].originalKey, uploaded.photos[0].id],
+			primaryPhotoId: multipleUploaded.photos[1].originalKey,
+		}),
+	});
+	assert.equal(arbitraryKeyOrder.status, 400);
+
 	const staleUpdate = await fetch(churchURL, {
 		method: "PUT",
 		headers: {
@@ -283,13 +508,44 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 			"x-csrf-token": session.csrfToken,
 			"content-type": "application/json",
 		},
-		body: JSON.stringify({ status: "archived", version: updated.version }),
+		body: JSON.stringify({ status: "archived", version: ordered.version }),
 	});
 	assert.equal(archivedResponse.status, 200);
 	const archived = await archivedResponse.json();
 	assert.equal(archived.status, "archived");
 	assert.equal(archived.enabled, false);
 	assert.equal((await fetch(churchURL, { headers: { cookie: adminCookie } })).status, 200);
+	const removePhoto = await fetch(`${photoURL}/${multipleUploaded.photos[1].id}`, {
+		method: "DELETE",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ version: archived.version }),
+	});
+	assert.equal(removePhoto.status, 200);
+	const removed = await removePhoto.json();
+	assert.equal(removed.photos.length, 1);
+	assert.equal(removed.primaryPhotoId, uploaded.photos[0].id);
+	assert.equal(removed.status, "archived");
+	assert.equal((await s3.send(new GetObjectCommand({
+		Bucket: mediaBucket,
+		Key: uploaded.photos[0].originalKey,
+	}))).ContentType, "image/webp");
+	const removeLastPhoto = await fetch(`${photoURL}/${uploaded.photos[0].id}`, {
+		method: "DELETE",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ version: removed.version }),
+	});
+	assert.equal(removeLastPhoto.status, 200);
+	assert.equal((await removeLastPhoto.json()).photos.length, 0);
 
 	const crossOriginLogout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",

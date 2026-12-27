@@ -4,7 +4,7 @@ import { getAmsterdamDate } from "../../app/game/dailyDate";
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../../app/game/geometry";
 import type { ChurchPrompt, Coordinates, DailyChallenge, GameResult, GameSession } from "../../app/game/models";
 import { getActiveChurches, getChurchById, type Church } from "../repositories/churches";
-import { createGame, getGame, updateGame, type StoredGame } from "../repositories/game-sessions";
+import { createGame, getGame, updateGame, type ChurchSnapshot, type StoredGame } from "../repositories/game-sessions";
 
 const COOKIE = "kerkrader_session";
 const SESSION_SECONDS = 2 * 24 * 60 * 60;
@@ -13,7 +13,19 @@ export function clearGameCookie(event: H3Event): void {
 	deleteCookie(event, COOKIE, { path: "/" });
 }
 
-function prompt(church: Church, index: number): ChurchPrompt {
+function gameChurchSnapshot(church: Church): ChurchSnapshot {
+	return {
+		id: church.id,
+		name: church.name,
+		location: church.location,
+		coordinates: church.coordinates,
+		clue: church.clue,
+		historicalDescription: church.historicalDescription,
+		mediaKey: church.mediaKey,
+	};
+}
+
+function prompt(church: Pick<Church, "clue" | "mediaKey">, index: number): ChurchPrompt {
 	return { id: `round-${index + 1}`, clue: church.clue, mediaKey: church.mediaKey };
 }
 
@@ -47,7 +59,7 @@ export async function currentGame(event: H3Event): Promise<StoredGame> {
 		if (snapshot.some((church) => !church)) {
 			throw createError({ statusCode: 503, statusMessage: "Church unavailable." });
 		}
-		game.churchSnapshot = snapshot as Church[];
+		game.churchSnapshot = snapshot.map((church) => gameChurchSnapshot(church!));
 		await updateGame(game, event);
 		game.version++;
 	}
@@ -70,7 +82,9 @@ export async function startGame(event: H3Event): Promise<GameSession> {
 	const game: StoredGame = {
 		id: randomBytes(32).toString("hex"), version: 0,
 		expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
-		churchIds: churches.map((church) => church.id), churchSnapshot: churches, session,
+		churchIds: churches.map((church) => church.id),
+		churchSnapshot: churches.map(gameChurchSnapshot),
+		session,
 	};
 	await createGame(game, event);
 	setCookie(event, COOKIE, game.id, cookieOptions(event));

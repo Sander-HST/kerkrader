@@ -36,13 +36,13 @@
 			<article v-for="church in items" :key="church.id" class="church-card">
 				<div class="church-card__image">
 					<img
-						v-if="!imageErrors.has(church.id)"
-						:src="mediaUrl(church.mediaKey)"
+						v-if="imageKey(church) && !imageErrors.has(church.id)"
+						:src="mediaUrl(imageKey(church))"
 						:alt="church.photos.find((photo) => photo.id === church.primaryPhotoId)?.description || `Foto van ${church.name}`"
 						loading="lazy"
 						@error="imageErrors.add(church.id)"
 					>
-					<span v-else>Foto niet beschikbaar</span>
+					<span v-else>{{ imageKey(church) ? "Foto niet beschikbaar" : "Geen toegeschreven foto" }}</span>
 				</div>
 				<div class="church-card__body">
 					<div class="church-card__title">
@@ -68,6 +68,7 @@
 <script setup lang="ts">
 interface ChurchPhoto {
 	id: string;
+	thumbnailKey: string;
 	description: string;
 }
 
@@ -81,6 +82,7 @@ interface AdminChurch {
 	tags: string[];
 	photos: ChurchPhoto[];
 	primaryPhotoId: string | null;
+	legacy: boolean;
 }
 
 interface ChurchListResponse {
@@ -108,6 +110,11 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit)));
 function mediaUrl(key: string): string {
 	const base = String(config.public.mediaBaseUrl || "/").replace(/\/+$/, "");
 	return `${base}/${key}`;
+}
+
+function imageKey(church: AdminChurch): string {
+	return church.photos.find((photo) => photo.id === church.primaryPhotoId)?.thumbnailKey ??
+		(church.legacy ? church.mediaKey : "");
 }
 
 function statusLabel(value: AdminChurch["status"]): string {

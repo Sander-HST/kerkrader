@@ -33,6 +33,16 @@ export type ChurchInput = Omit<ChurchAdminView,
 	"id" | "location" | "mediaKey" | "enabled" | "legacy" | "photos" | "primaryPhotoId" | "version"
 > & { version?: number };
 
+export function hasPrimaryChurchPhoto(management: ChurchManagementRecord): boolean {
+	const primary = management.photos.find((photo) => photo.id === management.primaryPhotoId);
+	return Boolean(primary &&
+		/^media\/churches\/[0-9a-f-]{36}\/original\.webp$/.test(primary.originalKey) &&
+		/^media\/churches\/[0-9a-f-]{36}\/thumbnail\.webp$/.test(primary.thumbnailKey) &&
+		["source", "creator", "license", "attribution", "description"]
+			.every((field) => typeof primary[field as keyof typeof primary] === "string" &&
+				Boolean(String(primary[field as keyof typeof primary]).trim())));
+}
+
 const STATUSES = new Set<ChurchStatus>(["draft", "available", "archived"]);
 const INPUT_FIELDS = new Set([
 	"name", "place", "country", "address", "coordinates", "clue",
@@ -137,9 +147,7 @@ export function parseChurchInput(value: unknown, existing?: Church): ChurchInput
 		existingView.status === "available" && status === "available";
 	if (status === "available" && !isUnchangedLegacyAvailability) {
 		const current = existing as ManagedChurch | undefined;
-		const photos = current?.management?.photos ?? [];
-		const primary = current?.management?.primaryPhotoId;
-		if (!primary || !photos.some((photo) => photo.id === primary)) {
+		if (!current?.management || !hasPrimaryChurchPhoto(current.management)) {
 			throw createError({ statusCode: 400, statusMessage: "A primary, credited church photo is required before availability." });
 		}
 	}

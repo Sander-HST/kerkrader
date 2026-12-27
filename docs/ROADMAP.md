@@ -1,6 +1,6 @@
 # Roadmap and implementation status
 
-This is a status snapshot, not a second task backlog. There are currently no GitHub issues in this repository. Update milestone status when code or project planning changes; do not infer completion from a plan, Terraform configuration, or an unverified deployment.
+This is a status snapshot, not a second task backlog. Update milestone status when code or project planning changes; do not infer completion from a plan, Terraform configuration, or an unverified deployment.
 
 ## 1. Application foundation
 
@@ -65,4 +65,12 @@ This is a status snapshot, not a second task backlog. There are currently no Git
 - **Acceptance criteria:** only verified allowlisted identities can establish a session; every protected request checks the current allowlist; session tampering/expiry and cross-origin mutations are denied; public static assets contain no private admin data.
 - **Dependencies:** none for application implementation. Production runtime configuration remains an infrastructure-owner follow-up.
 - **Status:** A1 application foundation is implemented and locally tested. Production Google credentials, allowlist, app secret, and Lambda runtime configuration are not provisioned or deployment-verified.
+
+## 9. Admin church management
+
+- **Objective:** let the administrator manage reusable church catalog records and legally sourced photos without directly editing DynamoDB or MinIO.
+- **Deliverables:** authorized CRUD/search/filter/archive APIs; a Dutch responsive catalog UI with map and manual coordinates; draft/available/archived states; multiple sanitized, attributed WebP photos with primary selection and ordering; stable legacy seed compatibility; protection for active game snapshots.
+- **Acceptance criteria:** mutations require server authorization and CSRF; new available records have valid coordinates and credited primary images; uploads are bounded and re-encoded before private-bucket storage; public gameplay retains its safe projections and archived records remain in existing games.
+- **Dependencies:** A1 is merged. Daily challenge publication/scheduling, usage analytics, and production S3/CloudFront permission changes remain outside this milestone.
+- **Status:** A2 application stages are implemented and covered by local DynamoDB/MinIO integration tests. Production Lambda S3 permissions and CloudFront header forwarding remain infrastructure-owner prerequisites; no production deployment is verified.
 

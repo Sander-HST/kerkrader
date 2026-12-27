@@ -16,7 +16,7 @@ npm ci
 
 The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the table `churches`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
 
-The same file configures the local `church-media` bucket and browser base URL (`http://localhost:9000/church-media`) and includes development-only MinIO root credentials. These credentials are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. No AWS account is needed for local storage.
+The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO root credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. No AWS account is needed for local storage.
 
 ## Admin sign-in
 
@@ -40,7 +40,7 @@ In Google Cloud Console, create a separate OAuth client of type **Web applicatio
 
 `NUXT_APP_SECRET`, OAuth credentials, and `NUXT_ADMIN_EMAILS` are not required to build the static shell or Lambda artifact. Authentication fails closed when the session secret or Google credentials are missing. Admin cookies are encrypted and HttpOnly, Secure in production, SameSite=Lax, limited to eight hours, and distinct from the anonymous game cookie. Mutating admin requests, including logout, require the exact configured same-origin `Origin` and the session's CSRF token.
 
-Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, and the `Origin` header. The current CloudFront configuration already has those forwarding and cache settings. Public static routing must continue serving `/admin` and `/admin/inloggen` as `index.html`; it must not invoke SSR or fetch private admin data. No Terraform or live AWS configuration is changed here.
+Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. The current CloudFront API origin-request policy forwards cookies, query strings, `Origin`, and `Content-Type`, but does not yet forward `X-CSRF-Token` or `X-Photo-Metadata`; add both headers before production admin mutations can work. Public static routing must continue serving `/admin` and `/admin/inloggen` as `index.html`; it must not invoke SSR or fetch private admin data. No Terraform or live AWS configuration is changed here.
 
 ## Start the local database and app
 
@@ -51,18 +51,13 @@ npm run db:seed
 npm run dev
 ```
 
-Open `http://localhost:3000`. MinIO serves its S3-compatible API at `http://localhost:9000` and its management console at `http://localhost:9001`. Initialization services wait for MinIO, create the `church-media` bucket if needed, and enable local anonymous downloads; repeating bucket and policy commands is safe. The game falls back to the placeholder until a matching media object has been uploaded.
+Open `http://localhost:3000` and sign in to the admin portal, then use **Kerken** to create and edit records and manage photos. The photo picker supports drag-and-drop and multiple files; source, creator, license or permission, attribution, and accessible description are required. The server accepts only JPEG, PNG, and WebP input up to 3 MiB, checks the decoded dimensions and actual format, re-encodes WebP original and thumbnail files, and strips image metadata before storage. New catalog records are drafts until they have a primary credited photo and valid coordinates. Seed records retain their existing IDs and placeholder media behavior.
 
-To display a developer-provided sample in the game:
+Uploads stream through the same-origin authenticated Nitro API; the browser never writes to MinIO directly. The request size is bounded while streaming so the raw payload stays below the Lambda synchronous invocation limit after API Gateway encoding. No raw image is stored or made public. Local MinIO initializes the `church-media` bucket and enables anonymous downloads for processed game media; keep this behavior local only. Admin API metadata and mutations require the authorized session, same-origin request, and CSRF token. Browser uploads are same-origin, so no MinIO CORS rule is required.
 
-1. Open `http://localhost:9001` and sign in with `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` from `.env`.
-2. Open the automatically-created `church-media` bucket. Create the object prefix `media/churches/<opaque-uuid>/` using a random UUID that does not encode a church name, location, or answer. To display a sample, use the opaque UUID already referenced by a seeded prompt.
-3. Upload separate WebP files as `original.webp` and `thumbnail.webp`. Do not add answer-identifying object metadata.
-4. Reload `http://localhost:3000/raad` to see the uploaded thumbnail for its prompt.
+Processed keys are `media/churches/{opaque-uuid}/original.webp` and `media/churches/{opaque-uuid}/thumbnail.webp`. Each upload gets a fresh random UUID prefix; names, addresses, coordinates, answers, and source metadata never appear in object keys or S3 object metadata. Reordering or removing a photo updates catalog metadata only; existing objects are retained because active game sessions may still reference them.
 
-The shared key convention is `media/churches/{opaque-id}/original.webp` and `media/churches/{opaque-id}/thumbnail.webp`. For CLI uploads, use an installed MinIO `mc` client pointed at `http://localhost:9000`, authenticate with the local root credentials, and copy to `church-media/<object-key>`.
-
-To verify persistence, upload an object, run `docker compose restart minio`, then check the object in the console and reload the app. `docker compose down` retains named volumes; do not add `-v` if you want to keep local media. Gameplay requires DynamoDB Local.
+To verify persistence, upload a photo through the admin UI, restart MinIO with `docker compose restart minio`, then reload the admin page and game. `docker compose down` retains named volumes; do not add `-v` if you want to keep local data. Gameplay and admin integration tests require DynamoDB Local and MinIO.
 
 The initializer and seed script require explicit local mode and a loopback HTTP endpoint. The npm commands supply these from the local example configuration by default; direct script invocation must provide them explicitly. The seed upserts five stable IDs and does not delete other records. The initializer also creates the `game-sessions` table and enables TTL. Sessions expire after two days or at the next Amsterdam day; the HttpOnly cookie contains the bearer credential. In development, the `NUXT_PUBLIC_DEV_GAME_RESET_ENABLED` feature flag enables **Opnieuw beginnen (ontwikkeling)** on the landing and results pages. The local example sets it to `true`; set it to `false` in `.env` and restart the development server to disable the control and endpoint. Reset clears the browser's session cookie and draft. The endpoint also requires development mode and a loopback DynamoDB Local endpoint; it does not delete church records, media, or the abandoned session, which expires via TTL. Old browser-only mock progress is discarded rather than imported as authoritative state.
 
@@ -70,20 +65,18 @@ Compose runs a short root-owned initialization service to make the named data di
 
 The local MinIO services use a digest-pinned public Chainguard image containing both `minio` and `mc`. The MinIO server runs as root in its container so it can use existing volumes created by the previous image; this is only for local development.
 
-## Production media upload
+## Production media management prerequisites
 
-Production media is served from the private S3 media bucket through the site's CloudFront `/media/*` behavior. Use a separately authorized media-uploader identity with `s3:PutObject` scoped to `arn:aws:s3:::<media-bucket>/media/churches/*`; do not use the frontend deployment workflow or grant the Lambda role S3 access. The uploader role is intentionally not provisioned by this change.
+The admin API performs a bounded upload through the existing API Gateway and Nitro Lambda; it does not use presigned URLs, a staging bucket, browser-to-S3 CORS, or a separately credentialed uploader. Production photos must continue to be stored in the private media bucket and read through CloudFront `/media/*` with OAC. The frontend deployment identity must not write or delete media.
 
-After obtaining an opaque UUID and the media bucket name from the authorized infrastructure operator, set these PowerShell variables and upload each WebP object:
+Before enabling production catalog mutations, the infrastructure owner must:
 
-```powershell
-$MediaBucket = "replace-with-media-bucket-name"
-$OpaqueId = "replace-with-opaque-uuid"
-aws s3 cp .\original.webp "s3://$MediaBucket/media/churches/$OpaqueId/original.webp" --content-type image/webp --cache-control "public, max-age=31536000, immutable"
-aws s3 cp .\thumbnail.webp "s3://$MediaBucket/media/churches/$OpaqueId/thumbnail.webp" --content-type image/webp --cache-control "public, max-age=31536000, immutable"
-```
+1. Add `s3:PutObject` and `s3:DeleteObject` to the Nitro Lambda role, scoped only to `arn:aws:s3:::<media-bucket>/media/churches/*`. Delete is used solely to roll back newly attempted original/thumbnail writes when a partial S3 operation or conditional DynamoDB update fails. Photo removal from the catalog does not delete the object. The handler needs no `s3:GetObject`, `s3:ListBucket`, ACL, bucket-management, or staging-bucket permission.
+2. Keep the existing private media bucket, public-access block, CloudFront OAC read path, and `NUXT_MEDIA_BUCKET` Lambda value. Production must leave `NUXT_MEDIA_USE_LOCAL` false and must not set an S3 endpoint or static access keys; the AWS SDK uses the Lambda execution role.
+3. Update the CloudFront `/api/*` origin-request policy to forward `X-CSRF-Token` and `X-Photo-Metadata` in addition to its current cookies, query strings, `Origin`, and `Content-Type`. Keep API caching disabled and the required write methods enabled. The upload uses `Content-Type`; the body is streamed and size-limited in Nitro even if `Content-Length` is absent.
+4. Ensure access/application logs do not record request bodies or the `X-Photo-Metadata` header. The header carries legal attribution and accessible descriptions; application error logs intentionally contain no request fields, photo metadata, or object keys.
 
-The fixed object key is also the cache identity; publish changed media under a new opaque ID rather than overwriting a cached object. Keep church names, coordinates, and challenge answers out of keys and object metadata.
+The handler limits raw uploads to 3 MiB, keeping their base64-encoded API Gateway/Lambda invocation payload below the synchronous Lambda request limit. Native image processing uses Sharp 0.35.6, whose Node engine requirement is `>=20.9.0`; its Linux x64 build is included by the existing `aws-lambda` deployment target. Verify the bundled native module with `npm run build:lambda` before deployment. The repository currently targets `nodejs22.x` and the default Lambda x86_64 architecture. These are documented prerequisites only; no Terraform, IAM, CloudFront, or live AWS changes are included.
 
 ## Tests and checks
 
@@ -93,9 +86,11 @@ npm run test:game
 
 Runs game/date/geometry/session tests without Docker.
 
-Admin authentication and authorization tests, including a local mock OIDC provider, run without Docker:
+Admin authentication, catalog, and media integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
 
 ```powershell
+docker compose up -d
+npm run db:init
 npm run test:admin
 ```
 
@@ -107,7 +102,7 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs the game, admin, and DynamoDB test groups and therefore requires DynamoDB Local. Database integration tests create and remove uniquely named test tables and run a temporary Nuxt server:
+`npm test` runs the game, admin/media, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin and database integration tests create and remove uniquely named temporary tables/buckets and run temporary Nuxt servers:
 
 ```powershell
 npm test
@@ -152,7 +147,7 @@ The CI workflow runs these application checks, DynamoDB Local integration, deplo
 ## Troubleshooting
 
 - **DynamoDB Local connection refused:** ensure Docker is running and `docker compose up -d` completed; check `docker compose ps`.
-- **Local church image is still the placeholder:** confirm MinIO is running, the browser base URL in `.env` points to the local bucket, the prompt uses the exact opaque object key, and the bucket contains the WebP object. Check `docker compose logs minio-ready minio-bucket-init minio-public-read-init` for initialization errors.
+- **Local church image is still the placeholder:** confirm MinIO is running, the browser base URL in `.env` points to the local bucket, the church has an uploaded primary photo, and the bucket contains the processed WebP objects. Check `docker compose logs minio-ready minio-bucket-init minio-public-read-init` for initialization errors.
 - **Database initialization hangs:** check `docker compose logs dynamodb-local` for SQLite errors. If the data directory is not writable, restart with `docker compose up -d` so the volume initialization service can fix its ownership; do not remove the volume to troubleshoot.
 - **Missing table:** verify `.env` has `NUXT_DYNAMODB_USE_LOCAL=true` and `NUXT_DYNAMODB_ENDPOINT=http://localhost:8000`, then run `npm run db:init`.
 - **No churches available:** run `npm run db:seed` after initializing the local tables.

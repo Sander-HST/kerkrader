@@ -199,6 +199,16 @@ test("active game rounds retain their church snapshot after catalog edits and ar
 	const storedGame = await db.send(new ScanCommand({ TableName: sessionsTable }));
 	const sessionGame = storedGame.Items.find((item) => item.id === gameId);
 	assert.ok(sessionGame?.churchSnapshot?.length);
+	assert.deepEqual(Object.keys(sessionGame.churchSnapshot[0]).sort(), [
+		"clue",
+		"coordinates",
+		"historicalDescription",
+		"id",
+		"location",
+		"mediaKey",
+		"name",
+	]);
+	assert.equal("management" in sessionGame.churchSnapshot[0], false);
 	const church = churches.find((item) => item.id === sessionGame.churchIds[0]);
 	assert.ok(church);
 

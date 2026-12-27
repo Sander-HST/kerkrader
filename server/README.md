@@ -18,6 +18,14 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 | `GET /api/auth/callback` | Validates the OIDC response and establishes an allowlisted admin session. |
 | `POST /api/auth/logout` | Clears the admin session after same-origin and CSRF validation. |
 | `GET /api/admin/session` | Returns the current authorized admin identity and CSRF token. |
+| `GET /api/admin/churches` | Lists/searches/filters/paginates churches for an authorized admin. |
+| `POST /api/admin/churches` | Creates a server-ID draft church after input validation. |
+| `GET /api/admin/churches/:id` | Reads a protected admin church projection. |
+| `PUT /api/admin/churches/:id` | Validates and conditionally updates a catalog record. |
+| `PATCH /api/admin/churches/:id` | Archives a church without deleting it. |
+| `POST /api/admin/churches/:id/photos` | Streams one bounded image, validates/re-encodes it, then stores WebP original and thumbnail. |
+| `PUT /api/admin/churches/:id/photos` | Updates photo ordering and primary selection. |
+| `DELETE /api/admin/churches/:id/photos/:photoId` | Removes photo metadata without deleting the S3 objects. |
 
 The API-backed provider uses an HttpOnly session cookie; unrevealed answers remain server-side.
 
@@ -29,10 +37,12 @@ Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It che
 
 The database endpoint, region, local-mode flag, and table name come from Nuxt runtime configuration. See [Architecture](../docs/ARCHITECTURE.md) for the variables and production boundary.
 
-Church records store media as relative `media/churches/{opaque-id}/original.webp` and `thumbnail.webp` object keys, not absolute image URLs. The current backend has no S3 operation or S3 SDK client; the browser resolves image keys through the public media base URL. Do not add S3 endpoint or credential configuration or Lambda permissions until a real server-side media operation is introduced.
+Church records store media as relative `media/churches/{opaque-uuid}/original.webp` and `thumbnail.webp` object keys, not absolute image URLs. `repositories/churches.ts` stores server-only management fields under `management`; admin handlers expose them only after `requireAdmin(event)`. The public game uses explicit prompt/reveal projections. Game sessions store a gameplay-only church snapshot to preserve active rounds across catalog edits and archival, without copying admin photo metadata.
 
-## Next boundary
+`utils/church-photo-processing.ts` restricts uploads to bounded JPEG/PNG/WebP input, verifies decoded format and dimensions with Sharp, re-encodes WebP original/thumbnail buffers, and strips image metadata before storage. `utils/church-media-storage.ts` shares an AWS SDK S3 client at module scope. Local mode uses the MinIO endpoint and development-only credentials; production must use the Lambda IAM role. The API accepts no object keys from clients and does not store raw uploads. Failed writes and conditional catalog commits trigger best-effort deletion of only the newly generated objects; photo removal keeps object bytes so active snapshots remain valid.
 
-Production still needs a sessions table, TTL configuration, and Lambda permissions in Terraform. Do not expose unrevealed answers or trust client-supplied scores or game state.
+The production Lambda role currently has no S3 permissions. The infrastructure owner must add only `s3:PutObject` and `s3:DeleteObject` for `media/churches/*` in the private media bucket, and forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached CloudFront `/api/*` behavior. `Content-Type`, cookies, query strings, and `Origin` are already forwarded. The upload is same-origin, so no MinIO/S3 browser CORS is required. Do not log request bodies, the photo metadata header, credentials, or object keys.
+
+Daily challenge publication/scheduling and A3 usage analytics remain separate. Do not expose unrevealed answers or trust client-supplied scores or game state.
 
 For local database setup and tests, see [Development](../docs/DEVELOPMENT.md). See the [root README](../README.md) for the project overview and [backend agent guidance](AGENTS.md) for implementation conventions.
