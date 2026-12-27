@@ -282,7 +282,7 @@ function quantile(histogram, total, percentile) {
 
 function readJson(bytes, description) {
   try {
-    return JSON.parse(bytes.toString('utf8'));
+    return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     fail(`${description} is not valid JSON`);
   }

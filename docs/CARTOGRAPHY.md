@@ -6,7 +6,69 @@ This is a build foundation, not a verified national deliverable. The full Nether
 
 ## Inputs and reproducible build
 
-Requirements: Node.js 22+, Java 25+, `curl`, and Linux/macOS with enough local SSD/RAM. The build wrapper downloads the pinned Planetiler v0.12.0 JAR on first use and checks its SHA-256 (`ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352`) before running it. The profile itself is versioned `1.0.0`; its contract is in `tools/cartography/contract.json`.
+Requirements: Node.js 22+, Docker Desktop, PowerShell 5.1 or later, and enough local SSD/RAM. The Windows workflow uses the existing Planetiler v0.12.0 container pinned by digest (`ghcr.io/onthegomap/planetiler@sha256:299c15ae274958c668d5b8fce4c162582becf7c944e7639865dc44006c996e2c`); it does not require Java installed on Windows. The Linux/macOS Node wrapper remains available and requires Java 25+, downloading the pinned v0.12.0 JAR and checking its SHA-256 (`ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352`). The profile itself is versioned `1.0.0`; its contract is in `tools/cartography/contract.json`.
+
+### Windows PowerShell: download and generate
+
+Start Docker Desktop in Linux-container mode first. These commands download a **dated whole-Netherlands extract**, not a province or regional extract. Replace the sample date with a published Geofabrik snapshot date; set `OsmDate` to the same snapshot day. If you already downloaded the country PBF yourself, set `$OsmPbf` to that file and enter its known source date instead. The script hashes the input file; it cannot independently prove the date or country coverage asserted by a manually supplied file.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$OsmVersion = 'YYMMDD'
+$OsmDate = '20YY-MM-DD'
+$SourceDirectory = Join-Path $PWD 'data\cartography\source'
+New-Item -ItemType Directory -Force -Path $SourceDirectory | Out-Null
+$OsmPbf = Join-Path $SourceDirectory "netherlands-$OsmVersion.osm.pbf"
+Invoke-WebRequest `
+  -Uri "https://download.geofabrik.de/europe/netherlands-$OsmVersion.osm.pbf" `
+  -OutFile $OsmPbf
+
+$WaterPolygons = Join-Path $SourceDirectory 'water-polygons-split-3857.zip'
+Invoke-WebRequest `
+  -Uri 'https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip' `
+  -OutFile $WaterPolygons
+$WaterDate = (Get-Date).ToString('yyyy-MM-dd')
+
+.\tools\cartography\build.ps1 `
+  -OsmPbfPath $OsmPbf `
+  -OsmDate $OsmDate `
+  -WaterPolygonsPath $WaterPolygons `
+  -WaterPolygonsDate $WaterDate `
+  -OsmSourceUrl "https://download.geofabrik.de/europe/netherlands-$OsmVersion.osm.pbf" `
+  -DockerMemoryLimit 12g `
+  -JavaHeap 8g
+```
+
+For an already downloaded PBF at another path, use that exact path in `-OsmPbfPath`; `-OsmDate` is the snapshot date you know for that file, and `-OsmSourceUrl` is optional (supply it if known). Keep the source files and generated manifest so the recorded hashes identify the exact inputs used. You may set `-OutputPath` to a different `.pmtiles` file; outputs inside the repository are restricted to `data/cartography/`, which is Git-ignored.
+
+`build.ps1` pulls the immutable image digest above, verifies all schema examples inside it, runs Planetiler `generate-custom` at the full Netherlands bounds `3.2,50.7,7.3,53.7` with z0–16, and runs the local PMTiles validator on the output. The pinned image was tested here: its `verify` command passed all six profile examples and its CLI advertises custom YAML profiles. The image does **not** provide the `check` subcommand (`check --help` returns “unknown profile or command”); archive checks therefore use the repository's PMTiles/MVT validator instead. A full PMTiles build with a national PBF has not been run here, so acceptance remains unverified.
+
+### Windows PowerShell: validate and serve
+
+The build command validates automatically. To rerun validation explicitly:
+
+```powershell
+node .\tools\cartography\verify-archive.mjs `
+  --archive .\data\cartography\netherlands.pmtiles `
+  --manifest .\data\cartography\netherlands.manifest.json `
+  --contract .\tools\cartography\contract.json
+```
+
+In one PowerShell window, serve the archive locally; in another, verify HTTP byte-range access without downloading the archive:
+
+```powershell
+node .\tools\cartography\serve.mjs `
+  --archive .\data\cartography\netherlands.pmtiles `
+  --host 127.0.0.1 `
+  --port 8088
+```
+
+```powershell
+curl.exe -sS -D - -o NUL -H 'Range: bytes=0-126' `
+  http://127.0.0.1:8088/netherlands.pmtiles
+```
+
+Expect `206 Partial Content`, `Accept-Ranges: bytes`, and `Content-Range: bytes 0-126/<archive-size>`. This last smoke test must be run against the generated national archive before reporting the acceptance criterion complete.
 
 Download a dated Netherlands extract and the land/sea polygons to the ignored data directory. Geofabrik's directory index links to older snapshots using a `YYMMDD` suffix; use the same day as the required ISO `--osm-date`. The build manifest records the exact dated extract URL.
 
@@ -30,11 +92,11 @@ node tools/cartography/build.mjs \
 
 Replace `OSM_VERSION` and `OSM_DATE` with the same selected snapshot date (`YYMMDD` and `20YY-MM-DD`), and replace the water date with its download date. The wrapper requires the PBF filename to match that dated Geofabrik snapshot, and the manifest records the corresponding dated URL. For a subsequent build, retain the exact input files and manifest; pass `--osm-sha256` and `--water-sha256` with the recorded hashes to reject changed inputs. The wrapper records input hashes and sizes, source dates and URLs, the profile hash, Planetiler version/JAR hash, requested bounds/zoom, elapsed time, available disk before the run, observed peak Java RSS (Linux `/proc`), observed temporary-directory size, archive hash/size, and the archive validation summary. Peak temporary disk excludes input files and the final archive. Generated source and output files are not committed.
 
-Planetiler's upstream planning guidance is to reserve at least 1 GB plus 5–10 times the PBF size in disk and free RAM of at least half the PBF size. Those are upstream minimum estimates, not measured Netherlands requirements; allow additional space for the water polygons, retained inputs, output, and system headroom. The wrapper defaults to an 8 GB Java heap; adjust `--heap` for available memory. Keep the working/temp directory on local SSD.
+**Resource guidance is an estimate, not a measured Netherlands result.** Planetiler's upstream planning guidance is to reserve at least 1 GB plus 5–10 times the PBF size in disk and free RAM of at least half the PBF size. Also allow room for the water polygons, retained inputs, the archive, and operating-system headroom. The Windows script defaults to a Docker memory cap of 12 GB and a Java heap of 8 GB; configure Docker Desktop with at least the selected container limit and adjust `-DockerMemoryLimit` and `-JavaHeap` to available RAM. Keep the working/temp data on local SSD. The Windows manifest records elapsed time, configured limits, and input/output sizes but does not measure container peak RSS or peak temp disk; the Linux wrapper records its host-observed peak process RSS and temp directory size. No nationwide runtime, peak memory/disk, artifact size, or representative compressed tile measurements are available yet.
 
 The build is limited to `3.2,50.7,7.3,53.7` (west,south,east,north), a rectangle covering the European Netherlands, including the Wadden sample locations and all twelve provinces. The global water-polygons input is clipped to these output bounds. Geofabrik's Netherlands PBF supplies OSM features; the profile does not promise an intentional cross-border buffer, and features may be cut at the extract edge. Caribbean Netherlands is outside the extent and is excluded. The boundary layer contains OSM administrative boundary geometry; it does not infer borders from the rectangle.
 
-The exact PBF checksum, snapshot date, and dated Geofabrik URL in the generated manifest identify the source used. Keep the local PBF and water-polygons archive for repeat builds; source hosts may not retain old extracts or water datasets indefinitely.
+The exact PBF checksum, snapshot date, and supplied source URL (when known) in the generated manifest identify the source used. Keep the local PBF and water-polygons archive for repeat builds; source hosts may not retain old extracts or water datasets indefinitely.
 
 ## Source-layer contract
 
@@ -63,7 +125,7 @@ Zoom 16 is the planned native maximum, not a measured optimum. The profile prese
 
 ## Validation and local range access
 
-The build runs both Planetiler's schema examples (`verify`) and archive checks (`check`), then runs the repository validator. Run the focused tests without building the national extract:
+The build runs Planetiler's schema examples (`verify`) in the pinned container and runs the repository validator on the archive. Run the focused tests without building the national extract:
 
 ```sh
 node --test tests/cartography.test.mjs
@@ -91,7 +153,7 @@ The response should be `206 Partial Content` with `Accept-Ranges: bytes` and `Co
 
 ## Attribution and ODbL
 
-Display “© OpenStreetMap contributors” with a link to <https://www.openstreetmap.org/copyright> whenever the archive is presented. Both the Geofabrik extract and OSM-derived water polygons originate from OpenStreetMap; retain their exact source URLs, dates, and checksums in the build manifest. OSM data is available under the Open Database License (ODbL) 1.0: <https://opendatacommons.org/licenses/odbl/1-0/>. Distribution of an adapted database may trigger ODbL share-alike obligations; comply with the license's attribution and notice requirements and obtain legal review for the final publication model. The public map layers are display choices, not a security boundary.
+Display “© OpenStreetMap contributors” with a link to <https://www.openstreetmap.org/copyright> whenever the archive is presented. Both the Geofabrik extract and OSM-derived water polygons originate from OpenStreetMap; retain their source dates, checksums, and source URLs when known in the build manifest. OSM data is available under the Open Database License (ODbL) 1.0: <https://opendatacommons.org/licenses/odbl/1-0/>. Distribution of an adapted database may trigger ODbL share-alike obligations; comply with the license's attribution and notice requirements and obtain legal review for the final publication model. The public map layers are display choices, not a security boundary.
 
 ## Current evidence and remaining work
 

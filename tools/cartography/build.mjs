@@ -206,7 +206,6 @@ async function main() {
   const java = process.env.JAVA ?? 'java';
   await run(java, ['-jar', jarPath, 'verify', PROFILE]);
   const resources = await runBuild(java, jarPath, output, osm, water, tempDir, heap, contract.bounds);
-  await run(java, ['-jar', jarPath, 'check', output]);
 
   const profileHash = await hashFile(PROFILE);
   const jarHash = await hashFile(jarPath);
