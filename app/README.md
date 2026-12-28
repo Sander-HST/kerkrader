@@ -18,12 +18,12 @@ This directory contains the Nuxt/Vue interface and API-backed game provider. Pla
 
 The typed [`GameProvider`](game/models.ts) exposes challenge, session, guess, reveal, and result operations. [`useDailyGame`](composables/useDailyGame.ts) consumes its default [`apiGameProvider`](game/apiProvider.ts), which calls Nitro.
 
-The server rotates five seeded records by Amsterdam date, persists authoritative progress, and calculates distance and score. Only an unsubmitted marker is stored in LocalStorage.
+The server uses the published five-round snapshot for the Amsterdam date, generating and freezing one if missing, persists authoritative progress, and calculates distance and score. Only an unsubmitted marker is stored in LocalStorage.
 
 The game map uses a lazily loaded MapLibre/PMTiles renderer inside `<ClientOnly>`. Local development uses the range-enabled archive URL in `.env.example`; production reads the active map manifest. The admin church editor retains its separate Leaflet location picker.
 
 ## Current limitations
 
-All church images are schematic placeholders, and the small dataset repeats. Provider terms, photo licensing, and historical copy need review before release. Production session infrastructure is not yet configured.
+The five local seed images are schematic placeholders, and the small dataset repeats. Provider terms, photo licensing, and historical copy need review before release. Production provisioning and deployment remain unverified. Dynamic admin church URLs need a verified static routing fallback; see [Development](../docs/DEVELOPMENT.md).
 
 See the [root README](../README.md) to start the app, [Product](../docs/PRODUCT.md) for the experience, and [frontend agent guidance](AGENTS.md) for implementation conventions.

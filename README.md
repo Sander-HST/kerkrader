@@ -37,7 +37,7 @@ npm run db:seed
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Local commands load the checked-in local defaults; optionally copy `.env.example` to `.env` to override them. Docker is required for DynamoDB Local and MinIO; no AWS account is required. See [Development](docs/DEVELOPMENT.md) for setup and validation commands.
+Open [http://localhost:3000](http://localhost:3000). Local commands load the checked-in local defaults; optionally copy `.env.example` to `.env` to override them. Docker is required for DynamoDB Local and MinIO; no AWS account is required. The protected admin portal requires separate local Google OAuth configuration; see [Development](docs/DEVELOPMENT.md) for setup, licensing responsibilities, validation, and the production infrastructure handover.
 
 ## Explore the repository
 

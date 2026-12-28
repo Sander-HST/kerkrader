@@ -53,6 +53,10 @@ export default defineNuxtConfig({
 			process.env.NUXT_DYNAMODB_CHALLENGES_TABLE ||
 			process.env.DYNAMODB_CHALLENGES_TABLE ||
 			"daily-challenges",
+		dynamodbResearchIntegrationsTable:
+			process.env.NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE ||
+			"research-integrations",
+		researchTokenPepper: "",
 		mediaBucket: process.env.NUXT_MEDIA_BUCKET || "",
 		mediaEndpoint: process.env.NUXT_MEDIA_ENDPOINT || "",
 		mediaUseLocal: process.env.NUXT_MEDIA_USE_LOCAL === "true",

@@ -97,3 +97,8 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Acceptance criteria:** fewer than five eligible churches fails closed; concurrent readers and publishers use one immutable snapshot; draft and published dates are not overwritten.
 - **Status:** application implementation is present; production infrastructure and deployment remain unverified.
 
+## 13. Admin integration and follow-up
+
+- **Status:** isolated integration coverage connects mocked admin authentication, catalog and photo operations, publication, and anonymous five-round gameplay. Production routing, credentials, permissions, native image packaging in Lambda, and deployment remain infrastructure-owner verification items; the local fixture catalog is not release content.
+- **Post-MVP:** richer analytics and per-church difficulty metrics; photo cropping, bulk import and a standalone media library; themes and a larger curated, licensed dataset.
+

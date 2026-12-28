@@ -22,19 +22,20 @@ resource "aws_lambda_function" "nitro" {
 
   environment {
     variables = {
-      NUXT_AWS_REGION                    = var.aws_region
-      NUXT_DYNAMODB_CHURCHES_TABLE       = aws_dynamodb_table.churches.name
-      NUXT_DYNAMODB_SESSIONS_TABLE       = aws_dynamodb_table.sessions.name
-      NUXT_DYNAMODB_CHALLENGES_TABLE     = aws_dynamodb_table.challenges.name
-      NUXT_DYNAMODB_USE_LOCAL            = "false"
-      NUXT_DYNAMODB_ENDPOINT             = ""
-      NUXT_MEDIA_BUCKET                  = aws_s3_bucket.media.bucket
-      NUXT_MEDIA_USE_LOCAL               = "false"
-      NUXT_MEDIA_ENDPOINT                = ""
-      NUXT_PUBLIC_MEDIA_BASE_URL         = "/"
-      NUXT_PUBLIC_DEV_GAME_RESET_ENABLED = "false"
-      NUXT_APP_URL                       = "https://${var.domain_name}"
-      NUXT_ADMIN_SECRET_ID               = data.aws_secretsmanager_secret.admin_session.arn
+      NUXT_AWS_REGION                           = var.aws_region
+      NUXT_DYNAMODB_CHURCHES_TABLE              = aws_dynamodb_table.churches.name
+      NUXT_DYNAMODB_SESSIONS_TABLE              = aws_dynamodb_table.sessions.name
+      NUXT_DYNAMODB_CHALLENGES_TABLE            = aws_dynamodb_table.challenges.name
+      NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE = aws_dynamodb_table.research_integrations.name
+      NUXT_DYNAMODB_USE_LOCAL                   = "false"
+      NUXT_DYNAMODB_ENDPOINT                    = ""
+      NUXT_MEDIA_BUCKET                         = aws_s3_bucket.media.bucket
+      NUXT_MEDIA_USE_LOCAL                      = "false"
+      NUXT_MEDIA_ENDPOINT                       = ""
+      NUXT_PUBLIC_MEDIA_BASE_URL                = "/"
+      NUXT_PUBLIC_DEV_GAME_RESET_ENABLED        = "false"
+      NUXT_APP_URL                              = "https://${var.domain_name}"
+      NUXT_ADMIN_SECRET_ID                      = data.aws_secretsmanager_secret.admin_session.arn
     }
   }
 

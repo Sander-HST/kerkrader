@@ -29,6 +29,12 @@ data "aws_iam_policy_document" "lambda_runtime" {
   }
 
   statement {
+    sid       = "AccessResearchIntegrationRecords"
+    actions   = ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.research_integrations.arn]
+  }
+
+  statement {
     sid       = "AccessGameSessionsTable"
     actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
     resources = [local.dynamodb_sessions_table_arn]
@@ -155,6 +161,7 @@ data "aws_iam_policy_document" "github_deploy" {
       local.dynamodb_churches_table_arn,
       local.dynamodb_sessions_table_arn,
       local.dynamodb_challenges_table_arn,
+      aws_dynamodb_table.research_integrations.arn,
     ]
   }
 
@@ -168,6 +175,12 @@ data "aws_iam_policy_document" "github_deploy" {
     sid       = "ManageChallengePointInTimeRecovery"
     actions   = ["dynamodb:UpdateContinuousBackups"]
     resources = [local.dynamodb_challenges_table_arn]
+  }
+
+  statement {
+    sid       = "ManageResearchPointInTimeRecovery"
+    actions   = ["dynamodb:UpdateContinuousBackups"]
+    resources = [aws_dynamodb_table.research_integrations.arn]
   }
 
   statement {

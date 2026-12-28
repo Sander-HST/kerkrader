@@ -14,6 +14,7 @@ dynamodb_sessions_table_name     = "game-sessions"
 dynamodb_challenges_table_name   = "daily-challenges"
 dynamodb_challenges_point_in_time_recovery_enabled = false
 admin_secret_name                = "kerkrader/production/admin-session"
+dynamodb_research_integrations_table_name = "research-integrations"
 log_retention_days               = 14
 monthly_budget_amount            = 10
 budget_alert_email               = "replace-with-your-alert-email@example.com"

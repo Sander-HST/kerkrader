@@ -26,9 +26,11 @@ The public municipality link on the landing page is a lighthearted external link
 
 ## Implementation status
 
-**Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, historical map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; a national PMTiles archive rendered with MapLibre; a protected admin church catalog with draft/available/archived states and sanitized, attributed photo management; an authenticated date calendar for drafting, previewing, and publishing immutable five-round snapshots.
+**Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; Esri World Imagery as the current default map tile layer; a protected admin church catalog with draft/available/archived states and sanitized, attributed photo management; an authenticated date calendar for drafting, previewing, and publishing immutable five-round snapshots. A separate scoped research integration API supports authorized local clients with bounded catalog reads and draft-only writes; it is not a public submission API or a general admin proxy.
 
-**Not production-ready:** a small catalog necessarily repeats; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
+**Not production-ready:** the catalog and transitional fallback repeat; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, protected runtime secrets, IAM integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
+
+Administrators are responsible for confirming permission, license terms, creator credit, attribution, and accessible descriptions for each photo; recording metadata is not proof of a license.
 
 ## Open product decisions
 

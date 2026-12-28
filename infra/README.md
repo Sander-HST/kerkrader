@@ -4,13 +4,13 @@ Terraform in this directory defines the intended AWS deployment for Kerkrader.nl
 
 ## Architecture
 
-CloudFront serves the static Nuxt output, private church media, and public-geography map archives from separate private S3 buckets using OAC, and forwards `/api/*` requests to an API Gateway HTTP API. `/maps/tiles/*` and `/maps/manifests/*` have immutable caching; `/maps/active.json` has a short cache. The frontend deployment workflow can write/delete objects only in the site bucket; a separate OIDC map publisher can write versioned map objects and the active pointer but cannot delete objects. Church media remains unwritable by either publishing path. API Gateway invokes a single Nitro Lambda, which can access on-demand DynamoDB churches, game-sessions, and daily-challenges tables (with TTL for sessions). Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
+CloudFront serves the static Nuxt output, private church media, and public-geography map archives from separate private S3 buckets using OAC, and forwards `/api/*` requests to an API Gateway HTTP API. `/maps/tiles/*` and `/maps/manifests/*` have immutable caching; `/maps/active.json` has a short cache. The frontend deployment workflow can write/delete objects only in the site bucket; a separate OIDC map publisher can write versioned map objects and the active pointer but cannot delete objects. Church media remains unwritable by either publishing path. API Gateway invokes a single Nitro Lambda, which can access the churches, game-sessions, daily-challenges, and encrypted research-integrations tables (with TTL for sessions and expiring research records). Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
 
 | Files | Responsibility |
 | --- | --- |
 | [cloudfront.tf](cloudfront.tf), [s3.tf](s3.tf) | Static, media, and map origins; CDN routing/cache policies; private bucket access |
 | [api-gateway.tf](api-gateway.tf), [lambda.tf](lambda.tf) | HTTP API, Nitro function, and invocation |
-| [dynamodb.tf](dynamodb.tf) | On-demand churches, game session, and daily challenge tables |
+| [dynamodb.tf](dynamodb.tf) | On-demand churches, game sessions, daily challenges, and research integration state |
 | [route53.tf](route53.tf), [acm.tf](acm.tf) | DNS and certificate validation |
 | [iam.tf](iam.tf) | Lambda permissions, separate infrastructure-deploy and map-publisher OIDC roles |
 | [monitoring.tf](monitoring.tf), [budgets.tf](budgets.tf) | Monitoring and cost alerts |
@@ -51,6 +51,10 @@ Review the shown plan and stop if it includes any resource changes beyond those 
 The focused policy tests statically check the configured statements and resource boundaries; they do not simulate effective permissions against the target AWS account, organization SCPs, or resource policies. Before production bootstrap, an AWS operator separately authorized to use IAM policy simulation must verify the resulting deployment and Lambda role permissions in that account. No IAM simulation or live AWS operation is performed by local Terraform validation.
 
 Lambda code/configuration deployment remains available to the protected GitHub deployment role and passes only the named Lambda execution role. This is a trusted code-publishing capability: deployed code runs with the runtime permissions, including reading the configured admin secret. The permissions boundary prevents role-policy escalation but cannot prevent authorized (or compromised) code deployment from using the Lambda's intended permissions; do not treat lack of direct Secrets Manager access on the GitHub role as eliminating that indirect trust.
+
+The Terraform-managed `research-integrations` table stores only token digests, rate-limit counters, expiring idempotency responses, and time-limited audit records. The Lambda policy grants only the required operations on that table and transactional writes to it plus the church table. `NUXT_RESEARCH_TOKEN_PEPPER` is intentionally not set by Terraform; production must inject a protected random secret without storing its value in Terraform state. The checked-in configuration does not establish that production resources have been applied or that the research API is live.
+
+The research integration itself adds no S3 permissions. Existing admin photo uploads use only the Lambda's scoped `s3:PutObject` and `s3:DeleteObject` actions on generated `media/churches/*` keys; the GitHub deployment role cannot write or delete media objects. Production upload instructions and the separately authorized uploader boundary are in the [development guide](../docs/DEVELOPMENT.md).
 
 Map archive publication is separate from application deployment and uses the manual [map publishing workflow](../.github/workflows/publish-maps.yml). Its generation-only job has no AWS permissions; publishing requires the protected `map-publishing` environment and a dedicated OIDC role. The map bucket has no public S3 access, is read through CloudFront OAC, and is not a target of the frontend `aws s3 sync --delete`. See [Cartography](../docs/CARTOGRAPHY.md) for generation, publication, cost, retention, and rollback operations.
 

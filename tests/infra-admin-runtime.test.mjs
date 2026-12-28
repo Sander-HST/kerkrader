@@ -25,7 +25,7 @@ function policyStatements(source, policyName, endMarker) {
   });
 }
 
-test('Lambda runtime IAM is bounded to challenge, church, media, and admin-secret operations', async () => {
+test('Lambda runtime IAM is bounded to challenge, church, research, media, and admin-secret operations', async () => {
   const iam = await read('infra/iam.tf');
   const runtime = policyStatements(
     iam,
@@ -40,6 +40,10 @@ test('Lambda runtime IAM is bounded to challenge, church, media, and admin-secre
     AccessChurchesTable: {
       actions: ['dynamodb:ConditionCheckItem', 'dynamodb:DescribeTable', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Scan'],
       resources: ['local.dynamodb_churches_table_arn'],
+    },
+    AccessResearchIntegrationRecords: {
+      actions: ['dynamodb:ConditionCheckItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Scan', 'dynamodb:UpdateItem'],
+      resources: ['aws_dynamodb_table.research_integrations.arn'],
     },
     AccessGameSessionsTable: {
       actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
@@ -63,6 +67,7 @@ test('Lambda runtime IAM is bounded to challenge, church, media, and admin-secre
     assert.deepEqual(statement.actions.sort(), expected[statement.sid].actions.sort(), statement.sid);
     assert.deepEqual(statement.resources, expected[statement.sid].resources, statement.sid);
   }
+  assert.ok(!runtime.some(({ actions }) => actions.includes('dynamodb:TransactWriteItems')));
 
   assert.match(iam, /permissions_boundary\s+=\s+aws_iam_policy\.lambda_runtime_boundary\.arn/);
   assert.match(iam, /policy\s+=\s+data\.aws_iam_policy_document\.lambda_runtime\.json/);
@@ -70,6 +75,11 @@ test('Lambda runtime IAM is bounded to challenge, church, media, and admin-secre
 
   const locals = await read('infra/locals.tf');
   assert.match(locals, /arn:aws:dynamodb:\$\{var\.aws_region\}:\$\{data\.aws_caller_identity\.current\.account_id\}:table\/\$\{var\.dynamodb_challenges_table_name\}/);
+  const researchTable = await read('infra/dynamodb.tf');
+  assert.match(researchTable, /resource "aws_dynamodb_table" "research_integrations"/);
+  assert.match(researchTable, /resource "aws_dynamodb_table" "research_integrations"[\s\S]*?attribute\s+\{\s+name\s+=\s+"id"\s+type\s+=\s+"S"/);
+  const lambda = await read('infra/lambda.tf');
+  assert.match(lambda, /NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE\s+=\s+aws_dynamodb_table\.research_integrations\.name/);
 });
 
 test('Secrets Manager value and auth fields are not Terraform inputs or Lambda environment values', async () => {
@@ -112,13 +122,18 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
 
 test('daily challenge storage is on-demand, recoverability is explicit, and the table is exposed as an output', async () => {
   const dynamodb = await read('infra/dynamodb.tf');
+  const challengeStart = dynamodb.indexOf('resource "aws_dynamodb_table" "challenges"');
+  const researchStart = dynamodb.indexOf('resource "aws_dynamodb_table" "research_integrations"');
   const challenges = dynamodb.slice(
-    dynamodb.indexOf('resource "aws_dynamodb_table" "challenges"')
+    challengeStart,
+    researchStart
   );
   assert.match(challenges, /billing_mode\s+=\s+"PAY_PER_REQUEST"/);
   assert.match(challenges, /deletion_protection_enabled\s+=\s+true/);
   assert.match(challenges, /point_in_time_recovery\s+\{\s+enabled\s+=\s+var\.dynamodb_challenges_point_in_time_recovery_enabled/s);
   assert.doesNotMatch(challenges, /\bttl\s*\{/);
+  const researchIntegrations = dynamodb.slice(researchStart);
+  assert.match(researchIntegrations, /ttl\s+\{\s+attribute_name\s+=\s+"expiresAt"\s+enabled\s+=\s+true/s);
   const outputs = await read('infra/outputs.tf');
   assert.match(outputs, /output "challenges_table_name"[\s\S]*?value\s+=\s+aws_dynamodb_table\.challenges\.name/);
   const variables = await read('infra/variables.tf');

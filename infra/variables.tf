@@ -104,6 +104,12 @@ variable "admin_secret_name" {
   default     = "kerkrader/production/admin-session"
 }
 
+variable "dynamodb_research_integrations_table_name" {
+  description = "Name of the private service-token, rate-limit, idempotency, and audit table."
+  type        = string
+  default     = "research-integrations"
+}
+
 variable "log_retention_days" {
   description = "CloudWatch log retention period."
   type        = number
