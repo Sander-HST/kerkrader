@@ -62,6 +62,9 @@ export default defineNuxtConfig({
 			mediaBaseUrl: process.env.NUXT_PUBLIC_MEDIA_BASE_URL || "/",
 			devGameResetEnabled: process.env.NUXT_PUBLIC_DEV_GAME_RESET_ENABLED === "true",
 			cartographyArchiveUrl: process.env.NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL || "",
+			cartographyManifestUrl: process.env.NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL || "",
+			cartographyGlyphsUrl: process.env.NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL || "",
+			gameMapMode: process.env.NUXT_PUBLIC_GAME_MAP_MODE || "satellite",
 		},
 	},
 	nitro: {

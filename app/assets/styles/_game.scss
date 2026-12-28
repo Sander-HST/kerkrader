@@ -446,8 +446,84 @@
 }
 
 .game-map__canvas {
+	position: relative;
 	width: 100%;
 	height: 400px;
+}
+
+.game-map__custom {
+	width: 100%;
+	height: 100%;
+	background: #ede3ca;
+}
+
+.game-map .maplibregl-map {
+	font-family: var(--font-body);
+}
+
+.game-map__custom-pin {
+	width: 38px;
+	height: 50px;
+	filter: drop-shadow(0 2px 3px rgb(41 45 42 / 55%));
+}
+
+.game-map__custom-pin img {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.game-map__custom-distance {
+	border-radius: 1rem;
+	padding: 0.3rem 0.6rem;
+	background: #fff9eb;
+	color: #233b30;
+	font-size: 0.75rem;
+	font-weight: 700;
+	box-shadow: 0 1px 5px rgb(0 0 0 / 45%);
+	white-space: nowrap;
+}
+
+.game-map__notice {
+	position: absolute;
+	z-index: 2;
+	right: 0.5rem;
+	bottom: 0.5rem;
+	left: 0.5rem;
+	margin: 0;
+	border-radius: 0.25rem;
+	padding: 0.4rem 0.6rem;
+	background: rgb(255 249 235 / 94%);
+	color: #233b30;
+	font-size: 0.72rem;
+}
+
+.game-map__hints {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 0.8rem;
+	border: 0;
+	border-top: 1px solid var(--color-border);
+	padding: 0.65rem 1rem;
+	background: #f7f6f1;
+	color: var(--color-muted);
+	font-size: 0.72rem;
+}
+
+.game-map__hints legend {
+	padding: 0 0.25rem;
+	font-weight: 700;
+}
+
+.game-map__hints label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+}
+
+.game-map__glyph-note {
+	flex-basis: 100%;
+	margin: 0;
 }
 
 .game-map .leaflet-container {
@@ -561,7 +637,8 @@
 	font-size: 0.75rem;
 }
 
-.game-map--locked .leaflet-container {
+.game-map--locked .leaflet-container,
+.game-map--locked .maplibregl-canvas {
 	cursor: default;
 }
 

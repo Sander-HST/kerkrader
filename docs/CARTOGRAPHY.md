@@ -177,11 +177,21 @@ NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL=http://127.0.0.1:8088/netherlands.pmtiles np
 
 In PowerShell, set `$env:NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` to the same URL before `npm run dev`. The archive server must support CORS and HTTP byte ranges. The five switches change style-layer visibility on the same map and source; they are not game hints or security controls. The location selector covers urban, rural, island and southern samples. Zoom is displayed alongside the style name. The style overzooms the archive's native z16 tiles.
 
-The atlas uses MapLibre GL JS (BSD-3-Clause), PMTiles (BSD-3-Clause), and OSM data with the attribution below. Labels request Noto Serif Regular glyphs from `fonts.openmaptiles.org`; Noto Serif is licensed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/). The glyph service requires network access and its availability and terms should be reviewed before any production use. The style uses no sprite assets. Missing archive, tile, glyph, or WebGL errors are shown in the playground; retry reloads the style on the existing map.
+The atlas uses MapLibre GL JS (BSD-3-Clause), PMTiles (BSD-3-Clause), and OSM data with the attribution below. The style uses no sprite assets. Missing archive, tile, glyph, or WebGL errors are shown in the playground; retry reloads the style on the existing map.
 
 Run the focused checks with `node --experimental-strip-types --test tests/cartography-style.test.mjs` and `npx playwright test tests/e2e/cartography.spec.mjs` (the latter starts a development server and expects the archive URL to be unset).
 
 **Acceptance evidence still required:** the national archive was unavailable in this environment, and the glyph host could not be resolved. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual archive range/network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
+
+## Game map integration
+
+The game retains Leaflet and Esri World Imagery as its default and fallback. Set `NUXT_PUBLIC_GAME_MAP_MODE=custom` and either `NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL` (the active `active.json` pointer, preferred) or `NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` (a direct PMTiles URL) to opt into the lazy-loaded MapLibre/PMTiles renderer. The active pointer and version manifest are checked against the supported manifest and tile-schema versions before the archive URL is used. Missing, invalid, offline, or failed manifest/archive requests and renderer initialization failures return to the satellite map with Dutch status feedback. Both modes use the same `GameMap` props and guess event.
+
+`NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL` is optional and must be an operator-approved, self-hosted MapLibre glyph range URL such as `https://maps.example.test/fonts/{fontstack}/{range}.pbf`. No external glyph service is selected by default. When unset, symbol-label layers are omitted and the map still renders; when glyph requests fail, text-label layers and their controls are disabled while the base map and non-text hints remain available. Noto Serif is distributed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/); operators hosting glyphs must provide the corresponding licensed font data and attribution.
+
+MapLibre is imported only for the configured custom mode. It is created once per mounted game map, kept through guess/reveal/round changes, and removed on unmount. Reveal coordinates are rendered only from the already-authorized result prop. The five hint groups reuse the playground style groups and update existing layer visibility without changing the viewport. The custom mode intentionally has no national tile bounds so islands and border locations remain reachable; its native source zoom may overzoom.
+
+The local national archive and real-device/performance acceptance checks are maintainer-owned. The repository's automated PMTiles tests use generated representative vector-tile fixtures and do not claim national archive coverage or device performance.
 
 ## Attribution and ODbL
 

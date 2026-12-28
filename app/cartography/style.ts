@@ -11,6 +11,22 @@ export const hintGroups = {
 export type HintGroup = keyof typeof hintGroups;
 
 type VisibilityMap = Pick<MapLibreMap, "getLayer" | "setLayoutProperty">;
+type LabelMap = Pick<MapLibreMap, "getLayer" | "removeLayer">;
+
+export const labelGroups: HintGroup[] = ["places", "streets", "churchNames"];
+
+export function disableLabelLayers(map: LabelMap): void {
+	for (const group of labelGroups) {
+		for (const id of hintGroups[group]) {
+			if (map.getLayer(id)) map.removeLayer(id);
+		}
+	}
+}
+
+export function isGlyphLoadError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	return /glyph|font/i.test(message);
+}
 
 export function setHintVisibility(map: VisibilityMap, group: HintGroup, visible: boolean) {
 	for (const id of hintGroups[group]) {
@@ -27,7 +43,7 @@ const text = {
 };
 const textPaint = { "text-color": "#544a3b", "text-halo-color": "#f4ecd8", "text-halo-width": 1.2 };
 
-export function createAtlasStyle(archiveUrl: string): StyleSpecification {
+export function createAtlasStyle(archiveUrl: string, glyphsUrl = ""): StyleSpecification {
 	const layers: LayerSpecification[] = [
 		{ id: "paper", type: "background", paint: { "background-color": "#ede3ca" } },
 		{ id: "landuse", type: "fill", source, "source-layer": "landuse", paint: { "fill-color": "#b9c6a4", "fill-opacity": 0.62 } },
@@ -43,14 +59,18 @@ export function createAtlasStyle(archiveUrl: string): StyleSpecification {
 		{ id: "hint-church-fill", type: "fill", source, "source-layer": "churches", filter: ["==", ["geometry-type"], "Polygon"], layout: hidden, paint: { "fill-color": "#8e5c4d", "fill-outline-color": "#633e34" } },
 		{ id: "hint-church-line", type: "line", source, "source-layer": "churches", filter: ["==", ["geometry-type"], "LineString"], layout: hidden, paint: { "line-color": "#8e5c4d", "line-width": 3 } },
 		{ id: "hint-church-point", type: "circle", source, "source-layer": "churches", filter: ["==", ["geometry-type"], "Point"], layout: hidden, paint: { "circle-radius": 4, "circle-color": "#8e5c4d", "circle-stroke-color": "#f4ecd8", "circle-stroke-width": 1 } },
-		{ id: "hint-places", type: "symbol", source, "source-layer": "place_labels", layout: { ...hidden, ...text }, paint: textPaint },
-		{ id: "hint-streets", type: "symbol", source, "source-layer": "street_labels", layout: { ...hidden, ...text, "symbol-placement": "line", "text-size": 11 }, paint: textPaint },
-		{ id: "hint-church-names", type: "symbol", source, "source-layer": "church_labels", layout: { ...hidden, ...text, "text-size": 12 }, paint: textPaint },
 	];
+	if (glyphsUrl) {
+		layers.push(
+			{ id: "hint-places", type: "symbol", source, "source-layer": "place_labels", layout: { ...hidden, ...text }, paint: textPaint },
+			{ id: "hint-streets", type: "symbol", source, "source-layer": "street_labels", layout: { ...hidden, ...text, "symbol-placement": "line", "text-size": 11 }, paint: textPaint },
+			{ id: "hint-church-names", type: "symbol", source, "source-layer": "church_labels", layout: { ...hidden, ...text, "text-size": 12 }, paint: textPaint },
+		);
+	}
 	return {
 		version: 8,
 		name: "Historische atlas",
-		glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
+		...(glyphsUrl ? { glyphs: glyphsUrl } : {}),
 		sources: {
 			[source]: {
 				type: "vector",

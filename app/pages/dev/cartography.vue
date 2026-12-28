@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { createAtlasStyle, hintGroups, setHintVisibility, type HintGroup } from "~/cartography/style";
+import { resolveArchiveUrl } from "~/cartography/archive";
+import { createAtlasStyle, disableLabelLayers, hintGroups, isGlyphLoadError, labelGroups, setHintVisibility, type HintGroup } from "~/cartography/style";
 
-const archiveUrl = useRuntimeConfig().public.cartographyArchiveUrl;
+const publicConfig = useRuntimeConfig().public;
+const configuredArchiveUrl = publicConfig.cartographyArchiveUrl;
+const manifestUrl = publicConfig.cartographyManifestUrl;
+const glyphsUrl = publicConfig.cartographyGlyphsUrl;
+const archiveUrl = ref(configuredArchiveUrl);
 useHead({ title: "Historische kaartenwerkplaats", htmlAttrs: { lang: "nl" } });
 const container = ref<HTMLElement | null>(null);
 const error = ref("");
+const glyphNotice = ref(glyphsUrl ? "" : "Kaartnamen zijn uitgeschakeld; stel een eigen Noto Serif-glyphserver in om namen te tonen.");
+const glyphsAvailable = ref(Boolean(glyphsUrl));
 const zoom = ref(7);
 const hints = reactive<Record<HintGroup, boolean>>({
 	places: false, boundaries: false, streets: false, churches: false, churchNames: false,
@@ -31,12 +38,12 @@ function applyHints() {
 }
 
 function retry() {
-	if (!map || !archiveUrl) {
+	if (!map || !archiveUrl.value) {
 		window.location.reload();
 		return;
 	}
 	error.value = "";
-	map.setStyle(createAtlasStyle(archiveUrl));
+	map.setStyle(createAtlasStyle(archiveUrl.value, glyphsAvailable.value ? glyphsUrl : ""));
 }
 
 function goToLocation(event: Event) {
@@ -45,11 +52,12 @@ function goToLocation(event: Event) {
 }
 
 onMounted(async () => {
-	if (!archiveUrl) {
+	if (!configuredArchiveUrl && !manifestUrl) {
 		error.value = "Geen kaartarchief ingesteld. Stel NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL in en herstart de ontwikkelserver.";
 		return;
 	}
 	try {
+		archiveUrl.value = await resolveArchiveUrl(configuredArchiveUrl, manifestUrl);
 		const [maplibre, pmtiles] = await Promise.all([import("maplibre-gl"), import("pmtiles"), import("maplibre-gl/dist/maplibre-gl.css")]);
 		if (disposed || !container.value) return;
 		const protocol = new pmtiles.Protocol();
@@ -57,7 +65,7 @@ onMounted(async () => {
 		removeProtocol = () => maplibre.removeProtocol("pmtiles");
 		map = new maplibre.Map({
 			container: container.value,
-			style: createAtlasStyle(archiveUrl),
+			style: createAtlasStyle(archiveUrl.value, glyphsUrl),
 			center: locations[0]!.center,
 			zoom: 7,
 			attributionControl: { compact: false },
@@ -66,7 +74,13 @@ onMounted(async () => {
 		map.on("zoom", () => { if (map) zoom.value = map.getZoom(); });
 		map.on("style.load", applyHints);
 		map.on("error", (event) => {
-			error.value = `Kaart, tegels of lettertypen laden niet: ${event.error?.message || "onbekende fout"}. Controleer het archief, bereikverzoeken en netwerk.`;
+			if (isGlyphLoadError(event.error)) {
+				disableLabelLayers(map!);
+				glyphsAvailable.value = false;
+				glyphNotice.value = "Kaartnamen zijn niet beschikbaar; de kaart blijft zonder tekstlabels werken.";
+			} else {
+				error.value = `Kaart of tegels laden niet: ${event.error?.message || "onbekende fout"}. Controleer het archief, bereikverzoeken en netwerk.`;
+			}
 		});
 	} catch (cause) {
 		error.value = `De kaart kon niet worden gestart. Controleer of WebGL beschikbaar is. ${cause instanceof Error ? cause.message : ""}`;
@@ -90,10 +104,11 @@ onBeforeUnmount(() => {
 			<fieldset>
 				<legend>Kaartaanwijzingen</legend>
 				<label v-for="group in (Object.keys(hintGroups) as HintGroup[])" :key="group">
-					<input v-model="hints[group]" type="checkbox" @change="applyHints">
+					<input v-model="hints[group]" type="checkbox" :disabled="labelGroups.includes(group) && !glyphsAvailable" @change="applyHints">
 					{{ labels[group] }}
 				</label>
 			</fieldset>
+			<p v-if="glyphNotice" role="status">{{ glyphNotice }}</p>
 			<label>Voorbeeldlocatie
 				<select @change="goToLocation">
 					<option v-for="(location, index) in locations" :key="location.name" :value="index">{{ location.name }}</option>
