@@ -75,6 +75,28 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.mouse.wheel(0, -180);
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
 	const mapContainer = page.locator(".game-map__custom");
+	const touchClient = await page.context().newCDPSession(page);
+	await touchClient.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+	const zoomBeforePinch = Number(await mapContainer.getAttribute("data-zoom"));
+	await touchClient.send("Input.dispatchTouchEvent", {
+		type: "touchStart",
+		touchPoints: [
+			{ x: startX - 30, y: startY, id: 1 },
+			{ x: startX + 30, y: startY, id: 2 },
+		],
+	});
+	await touchClient.send("Input.dispatchTouchEvent", {
+		type: "touchMove",
+		touchPoints: [
+			{ x: startX - 70, y: startY, id: 1 },
+			{ x: startX + 70, y: startY, id: 2 },
+		],
+	});
+	await touchClient.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforePinch);
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await touchClient.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+	await touchClient.detach();
 	const zoomBeforeEmptyDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
 	await canvas.dblclick({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
