@@ -68,6 +68,11 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 		} catch (error) {
 			console.error("De lokale marker kon niet worden gelezen.", error);
 			notice.value = "De opgeslagen marker kon niet worden hersteld.";
+			try {
+				window.localStorage.removeItem(DRAFT_KEY);
+			} catch {
+				// Storage may be unavailable.
+			}
 			return active;
 		}
 	}

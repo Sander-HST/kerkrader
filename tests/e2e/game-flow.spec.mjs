@@ -95,4 +95,8 @@ test("a failed guess preserves its draft and stale drafts are discarded", async 
 	await page.reload();
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
 	expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBeNull();
+	await page.evaluate(() => localStorage.setItem("kerkrader.daily-draft.v2", "{"));
+	await page.reload();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBeNull();
 });
