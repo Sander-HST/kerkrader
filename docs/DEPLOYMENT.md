@@ -117,6 +117,12 @@ terraform -chdir=infra apply -input=false iam-v013.tfplan
 
 The GitHub deployment role cannot and must not update its own trust or inline policy. Only after the admin apply succeeds should the maintainer dispatch **Deploy production** with branch `release/0.1` and version `v0.1.3`. The workflow will create a fresh plan from the dispatch commit; review that plan and approve the guarded deployment deliberately. Never reuse either this local plan or a stale workflow plan.
 
+### Follow-up: v0.1.3 Lambda refresh denial (v0.1.4)
+
+The maintainer's v0.1.3 deployment reached Terraform refresh but was denied `lambda:GetFunctionCodeSigningConfig` on the Nitro function. The pinned AWS provider 6.75.0 reads the code-signing association even when none is configured ([function flatten/read implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/lambda/function.go#L2220-L2250)). The hotfix grants only this read action on the existing Nitro function ARN; it does not allow modifying code signing or change the runtime role.
+
+After reviewing/merging the hotfix and tagging `v0.1.4`, repeat the separate admin bootstrap procedure above using that exact tag, a fresh plan (e.g. `iam-v014.tfplan`), and the existing remote state. Review the policy/code changes and apply only after approval. Then dispatch **Deploy production** from `release/0.1` with version `v0.1.4`. No new resources are required by this fix. Live permission verification remains an operator step.
+
 ## Deployment-role IAM audit and evidence
 
 The release configuration remains pinned to AWS provider `6.75.0` in `infra/.terraform.lock.hcl`. The additional provider-derived actions below are static findings from that pinned source and the AWS Service Authorization Reference, not live-tested permissions. In particular:
