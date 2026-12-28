@@ -23,9 +23,15 @@ variable "domain_name" {
 }
 
 variable "lambda_reserved_concurrency" {
-  description = "Maximum concurrent Lambda executions reserved for this application."
+  description = "Reserved Lambda executions; -1 disables the function-specific concurrency ceiling until explicitly re-enabled."
   type        = number
-  default     = 5
+  default     = -1
+}
+
+variable "media_cleanup_reserved_concurrency" {
+  description = "Reserved media cleanup Lambda executions; -1 uses unreserved account concurrency."
+  type        = number
+  default     = -1
 }
 
 variable "lambda_timeout_seconds" {

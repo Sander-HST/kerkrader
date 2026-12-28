@@ -47,6 +47,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: package.json
@@ -167,6 +171,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: package.json
@@ -330,6 +338,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: package.json

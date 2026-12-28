@@ -34,20 +34,24 @@ The API Gateway integration timeout is 29 seconds. Lambda defaults to a matching
 
 The Lambda execution role has a Terraform-managed permissions boundary equal to its least-privilege runtime policy and the boundary cannot be destroyed by Terraform. Its policy uses calculated exact ARNs from the configured region, account, and resource names; boundary setup does not require the challenge table to exist first. The GitHub OIDC deployment role can read (but cannot create, delete, or change) the Lambda execution role, its policy, or the boundary; it also cannot mutate its own IAM role or policy. IAM trust/policy/boundary changes therefore require a human-bootstrap identity with IAM authority.
 
-For an authorized bootstrap of these IAM changes, first confirm the pre-created secret exists and use the repository's normal initialized backend/state. A human with IAM authority can create a **targeted** plan for only the Lambda role, runtime policy/boundary, and deployment-role policy, inspect it, and apply it:
+For an authorized bootstrap of these IAM changes, first confirm the pre-created secret exists and use the repository's normal initialized backend/state. A human with IAM authority must also review the cleanup execution role/policy and map publisher role/policy. A targeted plan may include dependencies outside IAM because the deployment policy references exact resource IDs. Inspect every proposed change; do not assume the following target list produces an IAM-only plan:
 
 ```sh
 terraform -chdir=infra plan \
   -target=aws_iam_policy.lambda_runtime_boundary \
   -target=aws_iam_role.lambda \
   -target=aws_iam_role_policy.lambda_runtime \
+  -target=aws_iam_role.media_cleanup_lambda \
+  -target=aws_iam_role_policy.media_cleanup_lambda_runtime \
+  -target=aws_iam_role.github_map_publisher \
+  -target=aws_iam_role_policy.github_map_publisher \
   -target=aws_iam_role_policy.github_deploy \
   -out=iam-bootstrap.tfplan
 terraform -chdir=infra show iam-bootstrap.tfplan
 terraform -chdir=infra apply iam-bootstrap.tfplan
 ```
 
-Review the shown plan and stop if it includes any resource changes beyond those four IAM resources; the calculated ARNs avoid pulling DynamoDB table creation into this bootstrap. Do not use the GitHub OIDC role for this apply. After the IAM state is current, the normal protected workflow can apply a full plan with no IAM deltas. Future changes to these IAM resources require the same human-bootstrap process.
+Stop if the plan includes changes that have not been explicitly reviewed and authorized, including dependent resource creation or replacements. If an IAM-only bootstrap is required but cannot be produced, resolve the dependency ordering with a separately reviewed operator plan rather than applying it blindly. Do not use the GitHub OIDC role for this apply. After the IAM state is current, review a fresh full plan; do not assume all IAM deltas have disappeared. Future changes to these IAM resources require the same human-bootstrap process.
 
 The focused policy tests statically check the configured statements and resource boundaries; they do not simulate effective permissions against the target AWS account, organization SCPs, or resource policies. Before production bootstrap, an AWS operator separately authorized to use IAM policy simulation must verify the resulting deployment and Lambda role permissions in that account. No IAM simulation or live AWS operation is performed by local Terraform validation.
 

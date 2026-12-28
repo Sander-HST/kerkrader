@@ -16,6 +16,8 @@ jobs:
             - uses: actions/checkout@v4
               env:
                   GIT_DEFAULT_HASH: sha256
+            - name: Verify checked-out event commit
+              run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             - uses: actions/setup-node@v4
               with:
                   node-version-file: package.json
@@ -26,6 +28,7 @@ jobs:
             - run: node --test tests/toolchain.test.mjs
             - run: node --test tests/infra-admin-runtime.test.mjs
             - run: bash tests/verify-release.test.sh
+            - run: bash tests/infra-config.test.sh
             - run: npm ci
             - run: git diff --exit-code -- package-lock.json
             - run: docker compose up -d
@@ -67,6 +70,8 @@ jobs:
             - uses: actions/checkout@v4
               env:
                   GIT_DEFAULT_HASH: sha256
+            - name: Verify checked-out event commit
+              run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             - uses: hashicorp/setup-terraform@v3
               with:
                   terraform_version: 1.17.3

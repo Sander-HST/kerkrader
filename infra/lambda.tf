@@ -97,7 +97,7 @@ resource "aws_lambda_function" "media_cleanup" {
   filename                       = data.archive_file.lambda.output_path
   source_code_hash               = data.archive_file.lambda.output_base64sha256
   timeout                        = 60
-  reserved_concurrent_executions = 1
+  reserved_concurrent_executions = var.media_cleanup_reserved_concurrency
   tags                           = local.common_tags
 
   environment {

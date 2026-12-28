@@ -22,7 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
         env:
@@ -56,10 +55,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
         env:
           GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version-file: package.json
@@ -120,10 +120,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
         env:
           GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
