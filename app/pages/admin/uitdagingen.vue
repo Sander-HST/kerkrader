@@ -607,9 +607,7 @@ async function publish() {
 		version.value = result.challenge.version;
 		selectedStatus.value = "published";
 		dirty.value = false;
-<<<<<<< HEAD
-		entries.value = { ...entries.value, [selectedDate.value]: "published" };
-		const planned = planningResults.value.find((item) => item.date === selectedDate.value);
+		const planned = planningResults.value.find((item) => item.date === date);
 		if (planned) {
 			planned.status = "published";
 			planned.challengeStatus = "published";
@@ -617,8 +615,6 @@ async function publish() {
 			planned.selected = false;
 			publicationConfirmed.value = false;
 		}
-=======
->>>>>>> origin/main
 		notice.value = "De uitdaging is gepubliceerd en vergrendeld.";
 		preview.value = null;
 	} catch (errorValue) {

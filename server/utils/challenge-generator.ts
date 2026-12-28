@@ -5,7 +5,7 @@ import { listChallenges } from "../repositories/challenges";
 import type { ChallengeRoundDraft } from "../repositories/challenges";
 import { listChurches } from "../repositories/churches";
 import type { Church } from "../repositories/churches";
-import { churchSnapshot } from "./challenge-management";
+import { churchSnapshot } from "./challenge-eligibility";
 import { isValidChallengeDate } from "./challenge-validation";
 import { toChurchAdminView } from "./church-management";
 
