@@ -51,8 +51,6 @@ Review the plan; live provisioning requires explicit approval, successful domain
 
 ## Admin integration bootstrap (operator only)
 
-**Release blocker:** the packaged Nitro Lambda adapter currently decodes HTTP API v2 binary bodies as UTF-8 and its mock request stream does not support the upload handler's async iterator. An authenticated synthetic upload fails; do not deploy this integration for admin photo uploads until the adapter and bounded upload path are fixed and the packaged-artifact regression passes. Local Sharp and payload-size checks alone do not verify upload integrity.
-
 Before deploying an admin-enabled release:
 
 1. Review the merged A1–A5 contracts, the map origin/publisher changes, and this infrastructure change together. Preserve existing tables, session TTL, private buckets, and published challenge history.

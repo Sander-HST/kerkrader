@@ -11,7 +11,7 @@ function policyStatements(source, policyName, endMarker) {
   const start = source.indexOf(`data "aws_iam_policy_document" "${policyName}"`);
   assert.notEqual(start, -1, `missing IAM policy document ${policyName}`);
   const policy = source.slice(start, source.indexOf(endMarker, start));
-  return [...policy.matchAll(/^  statement \{\n([\s\S]*?)^  \}/gm)].map(([, body]) => {
+  return [...policy.matchAll(/^ {2}statement \{\n([\s\S]*?)^ {2}\}/gm)].map(([, body]) => {
     const sid = body.match(/sid\s*=\s*"([^"]+)"/)?.[1];
     const actionBody = body.match(/actions\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? '';
     const resourceBody = body.match(/resources\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? '';

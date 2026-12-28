@@ -20,7 +20,7 @@
 		"test:cartography": "node --experimental-strip-types --test tests/cartography.test.mjs tests/cartography-style.test.mjs tests/cartography-archive.test.mjs",
 		"test:game": "node --experimental-strip-types --test tests/game.test.mjs tests/challenge-generator.test.mjs tests/challenge-planning.test.mjs",
 		"test:mcp": "node --test tests/mcp-server.test.mjs",
-		"test:admin": "node --experimental-strip-types --test tests/admin-auth.test.mjs tests/admin-auth.integration.test.mjs tests/admin-secrets.test.mjs tests/admin-secrets.integration.test.mjs tests/church-management.test.mjs",
+		"test:admin": "node --experimental-strip-types --test tests/admin-auth.test.mjs tests/admin-auth.integration.test.mjs tests/admin-secrets.test.mjs tests/admin-secrets.integration.test.mjs tests/church-management.test.mjs tests/lambda-binary-plugin.test.mjs",
 		"test:db": "node --env-file-if-exists=.env.example --env-file-if-exists=.env --test tests/dynamodb-local.test.mjs tests/challenge-fallback.test.mjs",
 		"test:e2e": "node --env-file-if-exists=.env.example --env-file-if-exists=.env scripts/run-e2e.mjs",
 		"check:toolchain": "node scripts/check-toolchain.mjs",
