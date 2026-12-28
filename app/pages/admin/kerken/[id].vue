@@ -92,6 +92,7 @@
 			<section class="research-placeholder" aria-labelledby="research-heading">
 				<h2 id="research-heading">Onderzoeksmetadata</h2>
 				<p>Deze gegevens zijn alleen voor beheerders. Laat ontbrekende of onzekere gegevens als <strong>niet geverifieerd</strong> staan.</p>
+				<p>Bij een wijziging van een identificatie worden de verificaties gewist; controleer de behouden bronverwijzingen opnieuw.</p>
 				<div v-if="form.duplicateFlags.length" class="duplicate-warnings" role="alert">
 					<strong>Controleer mogelijke duplicaten; niets wordt automatisch samengevoegd.</strong>
 					<ul>
@@ -123,7 +124,7 @@
 					</label>
 					<label>
 						OSM elementtype
-						<select :value="form.research.osm?.value.elementType || ''" @change="setOsmType">
+						<select :value="osmType" @change="setOsmType">
 							<option value="">Niet ingesteld</option>
 							<option value="node">node</option>
 							<option value="way">way</option>
@@ -169,9 +170,10 @@
 				</div>
 
 				<h3>Bronnen en licenties</h3>
+				<p v-if="sourceError" class="editor-error" role="alert">{{ sourceError }}</p>
 				<div v-if="!form.research.sources.length" class="research-source-empty">Geen bronnen geregistreerd.</div>
 				<div v-for="(source, index) in form.research.sources" :key="source.id" class="research-source">
-					<label>Bron-ID<input v-model="source.id" maxlength="128" required></label>
+					<label>Bron-ID<input :value="source.id" maxlength="128" required @change="changeResearchSourceId(index, $event)"></label>
 					<label>Type
 						<select v-model="source.kind">
 							<option value="osm">OpenStreetMap</option>
@@ -280,6 +282,12 @@
 
 <script setup lang="ts">
 import { prepareChurchPhoto } from "~/utils/prepare-church-photo";
+import {
+	removeResearchSource as removeSource,
+	renameResearchSource,
+	sourceReferenceCount,
+	updateResearchIdentifier,
+} from "~/utils/church-research-editor";
 import type {
 	ChurchResearchMetadata,
 	OsmElementType,
@@ -351,6 +359,8 @@ const saving = ref(false);
 const uploading = ref(false);
 const photoSaving = ref(false);
 const error = ref("");
+const sourceError = ref("");
+const osmType = ref<OsmElementType | "">("");
 const tagsInput = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
 const selectedPreviews = ref<PhotoPreview[]>([]);
@@ -443,6 +453,7 @@ onMounted(async () => {
 			duplicateScanStatus: church.duplicateScanStatus ?? "available",
 			coordinates: { ...church.coordinates },
 		});
+		osmType.value = form.research.osm?.value.elementType ?? "";
 		tagsInput.value = church.tags.join(", ");
 	} catch (cause) {
 		error.value = apiError(cause);
@@ -467,27 +478,30 @@ function duplicateLabel(flag: ChurchDuplicateFlag): string {
 
 function setOsmType(event: Event) {
 	const type = (event.target as HTMLSelectElement).value as OsmElementType | "";
+	osmType.value = type;
 	if (!type) {
-		form.research.osm = null;
+		if (form.research.osm) {
+			updateResearchIdentifier(form.research, "osm", {
+				...form.research.osm.value,
+				elementId: "",
+			});
+		}
 		return;
 	}
-	const id = form.research.osm?.value.elementId || "";
-	form.research.osm = id
-		? { value: { elementType: type, elementId: id }, verificationStatus: form.research.osm?.verificationStatus ?? "unverified" }
-		: null;
+	if (form.research.osm) {
+		updateResearchIdentifier(form.research, "osm", {
+			elementType: type,
+			elementId: form.research.osm.value.elementId,
+		});
+	}
 }
 
 function setOsmId(event: Event) {
 	const id = (event.target as HTMLInputElement).value.trim();
-	if (!id) {
-		form.research.osm = null;
-		return;
-	}
-	const type = form.research.osm?.value.elementType ?? "node";
-	form.research.osm = {
-		value: { elementType: type, elementId: id },
-		verificationStatus: form.research.osm?.verificationStatus ?? "unverified",
-	};
+	if (!id && !form.research.osm) return;
+	const type = osmType.value || "node";
+	osmType.value = type;
+	updateResearchIdentifier(form.research, "osm", { elementType: type, elementId: id });
 }
 
 function setOsmStatus(event: Event) {
@@ -497,16 +511,12 @@ function setOsmStatus(event: Event) {
 
 function setWikidata(event: Event) {
 	const qid = (event.target as HTMLInputElement).value.trim();
-	form.research.wikidataQid = qid
-		? { value: qid, verificationStatus: form.research.wikidataQid?.verificationStatus ?? "unverified" }
-		: null;
+	if (qid || form.research.wikidataQid) updateResearchIdentifier(form.research, "wikidataQid", qid);
 }
 
 function setRijksmonument(event: Event) {
 	const id = (event.target as HTMLInputElement).value.trim();
-	form.research.rijksmonumentId = id
-		? { value: id, verificationStatus: form.research.rijksmonumentId?.verificationStatus ?? "unverified" }
-		: null;
+	if (id || form.research.rijksmonumentId) updateResearchIdentifier(form.research, "rijksmonumentId", id);
 }
 
 function setWikidataStatus(event: Event) {
@@ -532,12 +542,34 @@ function addResearchSource() {
 	});
 }
 
+function changeResearchSourceId(index: number, event: Event) {
+	const input = event.target as HTMLInputElement;
+	if (!renameResearchSource(form.research, index, input.value)) {
+		sourceError.value = "Bron-ID moet uniek en niet leeg zijn. De eerdere ID is behouden.";
+		input.value = form.research.sources[index]?.id ?? "";
+		return;
+	}
+	sourceError.value = "";
+	input.value = form.research.sources[index]?.id ?? "";
+}
+
 function removeResearchSource(index: number) {
-	form.research.sources.splice(index, 1);
+	const source = form.research.sources[index];
+	if (!source) return;
+	const references = sourceReferenceCount(form.research, source.id);
+	if (references && !window.confirm(
+		`Deze bron wordt ${references} keer gebruikt. Verwijderen wist deze bronverwijzingen en maakt betrokken verificaties ongeldig. Doorgaan?`,
+	)) return;
+	removeSource(form.research, index);
+	sourceError.value = "";
 }
 
 async function save() {
 	error.value = "";
+	if (osmType.value && !form.research.osm?.value.elementId) {
+		error.value = "Vul een OSM element-ID in of kies ‘Niet ingesteld’.";
+		return;
+	}
 	saving.value = true;
 	try {
 		const payload = {
@@ -551,7 +583,12 @@ async function save() {
 			difficulty: form.difficulty,
 			tags: tagsInput.value.split(",").map((tag) => tag.trim()).filter(Boolean),
 			status: form.status,
-			research: form.research,
+			research: {
+				...form.research,
+				osm: osmType.value && form.research.osm?.value.elementId ? form.research.osm : null,
+				wikidataQid: form.research.wikidataQid?.value ? form.research.wikidataQid : null,
+				rijksmonumentId: form.research.rijksmonumentId?.value ? form.research.rijksmonumentId : null,
+			},
 			...(!isNew.value ? { version: form.version } : {}),
 		};
 		const saved = await $fetch<ChurchForm>(
@@ -564,6 +601,7 @@ async function save() {
 		);
 		await router.replace(`/admin/kerken/${saved.id}`);
 		Object.assign(form, saved);
+		osmType.value = saved.research.osm?.value.elementType ?? "";
 		tagsInput.value = saved.tags.join(", ");
 	} catch (cause) {
 		error.value = apiError(cause);

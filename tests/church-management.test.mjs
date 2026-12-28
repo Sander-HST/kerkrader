@@ -8,6 +8,12 @@ import {
 	toChurchAdminView,
 } from "../server/utils/church-management.ts";
 import { processChurchPhoto } from "../server/utils/church-photo-processing.ts";
+import {
+	removeResearchSource,
+	renameResearchSource,
+	sourceReferenceCount,
+	updateResearchIdentifier,
+} from "../app/utils/church-research-editor.ts";
 import sharp from "sharp";
 
 const legacyChurch = {
@@ -33,6 +39,64 @@ const draft = {
 	tags: ["gotisch", "protestants"],
 	status: "draft",
 };
+
+function researchedChurch() {
+	const entry = { sourceId: "source-1", retrievedAt: "2026-12-28T06:33:45.000Z", verifiedAt: "2026-12-28T06:33:45.000Z", note: null };
+	return {
+		verificationStatus: "verified",
+		osm: { value: { elementType: "way", elementId: "123" }, verificationStatus: "verified", provenance: [{ ...entry }] },
+		wikidataQid: { value: "Q123", verificationStatus: "verified", provenance: [{ ...entry }] },
+		rijksmonumentId: { value: "123", verificationStatus: "verified", provenance: [{ ...entry }] },
+		sources: [{ id: "source-1", kind: "other", url: "https://example.test/", title: null, attribution: null, license: null, retrievedAt: entry.retrievedAt }],
+		retrievedAt: entry.retrievedAt,
+		verifiedAt: entry.verifiedAt,
+		fieldProvenance: { name: [{ ...entry }], osm: [{ ...entry }], wikidata: [{ ...entry }], rijksmonument: [{ ...entry }] },
+	};
+}
+
+test("identifier edits preserve provenance and invalidate verification only when values change", () => {
+	for (const [key, unchanged, changed, field] of [
+		["osm", { elementType: "way", elementId: "123" }, { elementType: "relation", elementId: "123" }, "osm"],
+		["osm", { elementType: "way", elementId: "123" }, { elementType: "way", elementId: "456" }, "osm"],
+		["wikidataQid", "Q123", "Q456", "wikidata"],
+		["rijksmonumentId", "123", "456", "rijksmonument"],
+	]) {
+		const research = researchedChurch();
+		const original = structuredClone(research);
+		updateResearchIdentifier(research, key, unchanged);
+		assert.deepEqual(research, original);
+		updateResearchIdentifier(research, key, changed);
+		assert.equal(research[key].verificationStatus, "unverified");
+		assert.equal(research[key].provenance[0].sourceId, "source-1");
+		assert.equal(research[key].provenance[0].verifiedAt, null);
+		assert.equal(research.fieldProvenance[field][0].verifiedAt, null);
+		assert.equal(research.fieldProvenance.name[0].verifiedAt, original.verifiedAt);
+		assert.equal(research.verificationStatus, "unverified");
+		assert.equal(research.verifiedAt, null);
+		assert.doesNotThrow(() => parseChurchInput({ ...draft, research }));
+	}
+});
+
+test("source renaming updates all provenance references, and removal leaves a valid savable form", () => {
+	const research = researchedChurch();
+	research.sources.push({ ...research.sources[0], id: "other" });
+	assert.equal(sourceReferenceCount(research, "source-1"), 7);
+	assert.equal(renameResearchSource(research, 0, "other"), false);
+	assert.equal(renameResearchSource(research, 0, "  "), false);
+	assert.equal(sourceReferenceCount(research, "source-1"), 7);
+	assert.equal(renameResearchSource(research, 0, " renamed "), true);
+	assert.equal(sourceReferenceCount(research, "source-1"), 0);
+	assert.equal(sourceReferenceCount(research, "renamed"), 7);
+	assert.doesNotThrow(() => parseChurchInput({ ...draft, research }));
+	removeResearchSource(research, 0);
+	assert.equal(sourceReferenceCount(research, "renamed"), 0);
+	assert.equal(research.osm.verificationStatus, "unverified");
+	assert.equal(research.wikidataQid.verificationStatus, "unverified");
+	assert.equal(research.rijksmonumentId.verificationStatus, "unverified");
+	assert.equal(research.verificationStatus, "unverified");
+	assert.equal(research.verifiedAt, null);
+	assert.doesNotThrow(() => parseChurchInput({ ...draft, research }));
+});
 
 test("legacy seed churches keep their IDs and project as available compatibility records", () => {
 	const view = toChurchAdminView(legacyChurch);
