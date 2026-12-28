@@ -144,7 +144,6 @@ function boundedHttpsRequest(url: URL, maxBytes: number): Promise<{ bytes: Buffe
 				method: "GET",
 				agent,
 				family: 4,
-				autoSelectFamily: false,
 				headers: {
 					"User-Agent": "KerkraderResearchMediaImport/1.0",
 					"Accept": "image/jpeg,image/png,image/webp,application/json",
