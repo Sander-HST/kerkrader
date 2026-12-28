@@ -2,7 +2,7 @@
 	<div class="game-map" :class="{ 'game-map--locked': !allowGuess || reveal }">
 		<div ref="mapCanvas" class="game-map__canvas">
 			<ClientOnly>
-				<div ref="customCanvas" class="game-map__custom" />
+				<div ref="customCanvas" class="game-map__custom" :data-zoom="mapZoom" />
 				<template #fallback>
 					<div class="game-map__fallback" role="status">Historische kaart laden…</div>
 				</template>
@@ -129,7 +129,6 @@ let resizeObserver: ResizeObserver | null = null;
 const retrying = ref(false);
 const activePointers = new Map<number, { x: number; y: number }>();
 let pointerMoved = false;
-let guessBeforeDoubleClick: Coordinates | null | undefined;
 
 function toggleHint(group: HintGroup, event: Event): void {
 	hintVisibility[group] = (event.target as HTMLInputElement).checked;
@@ -339,11 +338,7 @@ async function initializeCustomMap(): Promise<void> {
 		});
 		customMap.on("click", (event) => {
 			if (!props.allowGuess || props.reveal || event.originalEvent.detail > 1 || pointerMoved) return;
-			guessBeforeDoubleClick = props.guess;
 			emit("guess", { lat: event.lngLat.lat, lng: event.lngLat.lng });
-		});
-		customMap.on("dblclick", () => {
-			if (guessBeforeDoubleClick !== undefined) emit("guess", guessBeforeDoubleClick);
 		});
 		customMap.on("error", (event) => {
 			if (isGlyphLoadError(event.error)) disableCustomGlyphs();

@@ -70,14 +70,39 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.mouse.move(startX, startY);
 	await page.mouse.wheel(0, -180);
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	const mapContainer = map.locator(".game-map__custom");
+	const zoomBeforeEmptyDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
 	await canvas.dblclick({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
-	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforeEmptyDoubleClick);
+	await expect(map.locator(".game-map__custom-pin")).toHaveCount(1);
+
+	const clickA = { x: 240, y: 170 };
+	const clickB = { x: 330, y: 230 };
+	await canvas.click({ position: clickA });
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	const guessPin = map.locator(".game-map__custom-pin");
+	await expect(guessPin).toHaveCount(1);
+	await page.waitForTimeout(600);
+	await canvas.click({ position: clickB });
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	const intermediatePin = await guessPin.boundingBox();
+	if (!intermediatePin) throw new Error("Guess pin is not visible after the first double-click tap");
+	expect(Math.abs(intermediatePin.x + intermediatePin.width / 2 - (bounds.x + clickB.x))).toBeLessThan(3);
+	expect(Math.abs(intermediatePin.y + intermediatePin.height - (bounds.y + clickB.y))).toBeLessThan(3);
+	const zoomBeforeDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
+	await canvas.click({ position: clickB });
+	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforeDoubleClick);
+	const finalPin = await guessPin.boundingBox();
+	if (!finalPin) throw new Error("Guess pin disappeared after double-click zoom");
+	expect(Math.abs(finalPin.x + finalPin.width / 2 - (bounds.x + clickB.x))).toBeLessThan(3);
+	expect(Math.abs(finalPin.y + finalPin.height - (bounds.y + clickB.y))).toBeLessThan(3);
 
 	for (let round = 1; round <= 5; round++) {
 		await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
 		const submit = page.getByRole("button", { name: "Bevestig je gok" });
-		await expect(submit).toBeDisabled();
-		await map.click({ position: { x: 180 + round * 4, y: 170 + round * 3 } });
+		if (round !== 1) await expect(submit).toBeDisabled();
+		if (round !== 1) await map.click({ position: { x: 180 + round * 4, y: 170 + round * 3 } });
 		await expect(submit).toBeEnabled();
 		await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
 		await submit.click();
