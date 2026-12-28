@@ -16,7 +16,7 @@ The visual identity should feel warm and subtly church-themed rather than solemn
 - Progress restoration during the current local day and a spoiler-free result-sharing option.
 - Dutch player-facing copy, responsive presentation, and accessible feedback/controls.
 
-The local game currently has five rounds. Administrators can draft and publish a fixed five-church selection for an Amsterdam date; dates without a published selection retain a deterministic rotation as a transitional fallback. The five seed records are local test data and may use schematic placeholder images only in explicit local mode; they are not the final curated dataset.
+The local game currently has five rounds. Administrators can draft and publish a fixed five-church selection for an Amsterdam date or generate drafts for review. A missing current-day publication is generated and frozen before play. The five seed records are local test data and may use schematic placeholder images only in explicit local mode; they are not the final curated dataset.
 
 ## Non-goals and boundaries
 
@@ -28,7 +28,7 @@ The public municipality link on the landing page is a lighthearted external link
 
 **Present:** Dutch landing/game/result pages; a five-round local API-backed game; clue, map, reveal, distance/score and results-sharing flows; server-side progress restoration and local draft markers; Esri World Imagery as the current default map tile layer; a protected admin church catalog with draft/available/archived states and sanitized, attributed photo management; an authenticated date calendar for drafting, previewing, and publishing immutable five-round snapshots.
 
-**Not production-ready:** the catalog and transitional fallback repeat; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
+**Not production-ready:** a small catalog necessarily repeats; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
 
 ## Open product decisions
 

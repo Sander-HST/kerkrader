@@ -47,7 +47,7 @@ function selectedMediaKey(
 	throw createError({ statusCode: 400, statusMessage: "Elke kerk moet een toegeschreven, bruikbare foto hebben." });
 }
 
-function churchSnapshot(
+export function churchSnapshot(
 	church: Church,
 	photoId: string | null,
 	allowTestPlaceholders: boolean,
