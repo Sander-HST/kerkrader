@@ -31,6 +31,6 @@ export default defineEventHandler(async (event) => {
 		version: body.version,
 	}, existing);
 	const church = buildManagedChurch(input, existing);
-	await updateChurch(church, input.version!, event);
-	return toChurchAdminView(church);
+	const duplicateResult = await updateChurch(church, input.version!, event);
+	return toChurchAdminView(church, duplicateResult.flags, duplicateResult.status);
 });

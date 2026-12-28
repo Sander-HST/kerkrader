@@ -70,6 +70,7 @@ function managementFor(church: Church): ChurchManagementRecord {
 		primaryPhotoId: null,
 		version: view.version,
 		legacy: true,
+		research: view.research,
 	};
 }
 
@@ -141,10 +142,10 @@ export default defineEventHandler(async (event) => {
 		management: nextManagement,
 	};
 	try {
-		await updateChurch(nextChurch, version, event);
+		const duplicateResult = await updateChurch(nextChurch, version, event);
+		return toChurchAdminView(nextChurch, duplicateResult.flags, duplicateResult.status);
 	} catch (error) {
 		await removeUncommittedChurchPhotoObjects(event, [assets.originalKey, assets.thumbnailKey]);
 		throw error;
 	}
-	return toChurchAdminView(nextChurch);
 });

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createError, type H3Event } from "h3";
 import { getAmsterdamDate } from "../../app/game/dailyDate";
 import { distanceInKm, MAX_ROUND_SCORE, scoreForDistance } from "../../app/game/geometry";
+import { projectPublicChurchSnapshot } from "../../app/game/models";
 import type { ChurchPrompt, Coordinates, DailyChallenge, GameResult, GameSession } from "../../app/game/models";
 import { getChallenge, publishAutomaticChallenge } from "../repositories/challenges";
 import { getChurchById } from "../repositories/churches";
@@ -16,16 +17,8 @@ export function clearGameCookie(event: H3Event): void {
 	deleteCookie(event, COOKIE, { path: "/" });
 }
 
-function gameChurchSnapshot(church: ChurchSnapshot): ChurchSnapshot {
-	return {
-		id: church.id,
-		name: church.name,
-		location: church.location,
-		coordinates: church.coordinates,
-		clue: church.clue,
-		historicalDescription: church.historicalDescription,
-		mediaKey: church.mediaKey,
-	};
+export function gameChurchSnapshot(church: ChurchSnapshot): ChurchSnapshot {
+	return projectPublicChurchSnapshot(church);
 }
 
 function prompt(church: Pick<ChurchSnapshot, "clue" | "mediaKey">, index: number): ChurchPrompt {

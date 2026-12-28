@@ -168,6 +168,28 @@ export async function listChallenges(event: H3Event): Promise<DailyChallengeReco
 	return winningChallenges(challenges);
 }
 
+export async function listChallengeStatusesFrom(
+	date: string,
+	event: H3Event,
+): Promise<Pick<DailyChallengeRecord, "id" | "status">[]> {
+	const challenges: Pick<DailyChallengeRecord, "id" | "status">[] = [];
+	let lastKey: Record<string, unknown> | undefined;
+	do {
+		const result = await dynamoDbDocumentClient.send(new ScanCommand({
+			TableName: tableName(event),
+			FilterExpression: "#id >= :date",
+			ProjectionExpression: "#id, #status",
+			ExpressionAttributeNames: { "#id": "id", "#status": "status" },
+			ExpressionAttributeValues: { ":date": date },
+			ConsistentRead: true,
+			ExclusiveStartKey: lastKey,
+		}));
+		challenges.push(...(result.Items as Pick<DailyChallengeRecord, "id" | "status">[] ?? []));
+		lastKey = result.LastEvaluatedKey;
+	} while (lastKey);
+	return challenges;
+}
+
 export async function saveChallengeDraft(
 	challenge: DailyChallengeRecord,
 	expectedVersion: number | null,

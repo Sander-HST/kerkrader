@@ -1,13 +1,13 @@
 import { createError } from "h3";
-import type { Coordinates } from "../../app/game/models";
 import type { DailyChallengeRecord, PublishedChallengeRound } from "../repositories/challenges";
-import type { Church, ManagedChurch } from "../repositories/churches";
 import { getChurchById } from "../repositories/churches";
 import type { ChurchSnapshot } from "../repositories/game-sessions";
-import { hasPrimaryChurchPhoto, toChurchAdminView } from "./church-management";
+import { toChurchAdminView } from "./church-management";
 import { validateChallengeRoundReferences } from "./challenge-validation";
+import { churchSnapshot, validCoordinates } from "./challenge-eligibility";
 
 const MEDIA_KEY_PATTERN = /^media\/churches\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/thumbnail\.webp$/i;
+<<<<<<< HEAD
 const TEST_PLACEHOLDER_CHURCH_IDS = new Set([
 	"rolduc",
 	"sint-jan",
@@ -70,6 +70,8 @@ export function churchSnapshot(
 		mediaKey: selectedMediaKey(church, photoId, allowTestPlaceholders),
 	};
 }
+=======
+>>>>>>> origin/main
 
 export async function buildPublishedChallengeSnapshot(
 	challenge: DailyChallengeRecord,
