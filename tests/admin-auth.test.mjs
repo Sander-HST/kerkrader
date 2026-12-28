@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as oidc from "openid-client";
+import { build } from "esbuild";
 import {
 	assertSameOriginMutation,
 	createGoogleAuthorizationRequest,
@@ -22,6 +23,117 @@ const validClaims = {
 	email_verified: true,
 	name: "Admin",
 };
+
+test("research admission and transport fail closed before credential lookup", async () => {
+	const compiled = await build({
+		entryPoints: ["server/utils/research-integration.ts"],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		write: false,
+		plugins: [{
+			name: "research-test-stubs",
+			setup(builder) {
+				builder.onResolve({ filter: /^(h3|\.\.\/repositories\/research-integrations)$/ }, (args) => ({
+					path: args.path,
+					namespace: "research-test",
+				}));
+				builder.onLoad({ filter: /.*/, namespace: "research-test" }, (args) => ({
+					contents: args.path === "h3" ? `
+						export const createError = (options) => Object.assign(new Error(options.statusMessage), options);
+						export const getMethod = () => "GET";
+						export const getRequestHeader = (event, name) => event.headers?.[name];
+						export const setResponseHeader = () => {};
+					` : `
+						export const getResearchIntegrationRecord = async () => { globalThis.__researchLookups++; };
+						export const getResearchIdempotencyRecord = async () => undefined;
+						export const consumeResearchRateLimit = async () => {};
+						export const writeResearchAudit = async () => {};
+					`,
+					loader: "js",
+				}));
+			},
+		}],
+	});
+	const moduleURL = `data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`;
+	const { runResearchRequest, readBoundedJsonBody } = await import(moduleURL);
+	const previous = {
+		nodeEnv: process.env.NODE_ENV,
+		pepper: process.env.NUXT_RESEARCH_TOKEN_PEPPER,
+		trusted: process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS,
+		functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
+		useRuntimeConfig: globalThis.useRuntimeConfig,
+		getRequestURL: globalThis.getRequestURL,
+		now: Date.now,
+	};
+	const pepper = "p".repeat(64);
+	process.env.NODE_ENV = "production";
+	process.env.NUXT_RESEARCH_TOKEN_PEPPER = pepper;
+	process.env.AWS_LAMBDA_FUNCTION_NAME = "research-test";
+	process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
+	globalThis.useRuntimeConfig = () => ({
+		appURL: "https://example.test",
+		dynamodbResearchIntegrationsTable: "test",
+		researchTokenPepper: pepper,
+	});
+	globalThis.getRequestURL = () => new URL("https://example.test/");
+	globalThis.__researchLookups = 0;
+	Date.now = () => 1_800_000_000_000;
+	const headers = {
+		authorization: "Bearer " + "kri_" + "A".repeat(22) + "." + "B".repeat(43),
+		"x-forwarded-proto": "https",
+	};
+	const request = (nodeRequest) => runResearchRequest(
+		{ node: { req: nodeRequest }, headers },
+		{ action: "transport-test", scope: "churches:read" },
+		async () => ({ result: "unexpected" }),
+	);
+	try {
+		await assert.rejects(request({ socket: {} }), { statusCode: 503 });
+		assert.equal(globalThis.__researchLookups, 0);
+		const lambda = {
+			socket: {},
+			__unenv__: {
+				functionName: "research-test",
+				awsRequestId: "request",
+				invokedFunctionArn: "arn:aws:lambda:region:account:function:research-test",
+			},
+		};
+		delete process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS;
+		await assert.rejects(request(lambda), { statusCode: 503 });
+		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
+		await assert.rejects(request(lambda), { statusCode: 401 });
+		await assert.rejects(request({ socket: { encrypted: true } }), { statusCode: 401 });
+		assert.deepEqual(await readBoundedJsonBody({
+			node: { req: { __unenv__: {}, body: '{"ok":true}' } },
+			headers: { "content-type": "application/json" },
+		}), { ok: true });
+		await assert.rejects(readBoundedJsonBody({
+			node: { req: { __unenv__: {}, body: "x".repeat(33) } },
+			headers: { "content-type": "application/json" },
+		}, 32), { statusCode: 413 });
+		for (let index = 0; index < 305; index += 1) {
+			await assert.rejects(request(lambda), (error) => [401, 429].includes(error.statusCode));
+		}
+		assert.equal(globalThis.__researchLookups, 300);
+		await assert.rejects(request(lambda), { statusCode: 429 });
+		assert.equal(globalThis.__researchLookups, 300);
+	} finally {
+		for (const [name, value] of [
+			["NODE_ENV", previous.nodeEnv],
+			["NUXT_RESEARCH_TOKEN_PEPPER", previous.pepper],
+			["NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS", previous.trusted],
+			["AWS_LAMBDA_FUNCTION_NAME", previous.functionName],
+		]) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		globalThis.useRuntimeConfig = previous.useRuntimeConfig;
+		globalThis.getRequestURL = previous.getRequestURL;
+		Date.now = previous.now;
+		delete globalThis.__researchLookups;
+	}
+});
 
 test("admin allowlist normalizes exact addresses and fails closed", () => {
 	assert.equal(normalizeAdminEmail("  Admin@Example.test "), "admin@example.test");

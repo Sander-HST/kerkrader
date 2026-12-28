@@ -23,8 +23,20 @@ data "aws_iam_policy_document" "lambda_runtime" {
 
   statement {
     sid       = "AccessChurchesTable"
-    actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:Scan"]
+    actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
     resources = [aws_dynamodb_table.churches.arn]
+  }
+
+  statement {
+    sid       = "AccessResearchIntegrationRecords"
+    actions   = ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.research_integrations.arn]
+  }
+
+  statement {
+    sid       = "TransactResearchDraftWrites"
+    actions   = ["dynamodb:TransactWriteItems"]
+    resources = [aws_dynamodb_table.churches.arn, aws_dynamodb_table.research_integrations.arn]
   }
 
   statement {
@@ -114,7 +126,11 @@ data "aws_iam_policy_document" "github_deploy" {
       "dynamodb:UpdateTable",
       "dynamodb:UpdateTimeToLive",
     ]
-    resources = [aws_dynamodb_table.churches.arn, aws_dynamodb_table.sessions.arn]
+    resources = [
+      aws_dynamodb_table.churches.arn,
+      aws_dynamodb_table.sessions.arn,
+      aws_dynamodb_table.research_integrations.arn,
+    ]
   }
 
   statement {

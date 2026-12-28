@@ -70,6 +70,12 @@ variable "dynamodb_sessions_table_name" {
   default     = "game-sessions"
 }
 
+variable "dynamodb_research_integrations_table_name" {
+  description = "Name of the private service-token, rate-limit, idempotency, and audit table."
+  type        = string
+  default     = "research-integrations"
+}
+
 variable "log_retention_days" {
   description = "CloudWatch log retention period."
   type        = number

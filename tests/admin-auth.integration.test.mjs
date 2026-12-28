@@ -10,7 +10,13 @@ import {
 	DynamoDBClient,
 	waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DeleteCommand, DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import {
+	DeleteCommand,
+	DynamoDBDocumentClient,
+	PutCommand,
+	ScanCommand,
+	UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import {
 	CreateBucketCommand,
 	DeleteBucketCommand,
@@ -31,6 +37,7 @@ if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].inc
 }
 const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
 const challengesTable = `test-admin-challenges-${Date.now()}-${process.pid}`;
+const researchIntegrationsTable = `test-research-integrations-${Date.now()}-${process.pid}`;
 const mediaEndpoint =
 	process.env.NUXT_MEDIA_ENDPOINT || process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000";
 const mediaURL = new URL(mediaEndpoint);
@@ -63,6 +70,8 @@ const env = {
 	NUXT_DYNAMODB_USE_LOCAL: "true",
 	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
 	NUXT_DYNAMODB_CHALLENGES_TABLE: challengesTable,
+	NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE: researchIntegrationsTable,
+	NUXT_RESEARCH_TOKEN_PEPPER: "r".repeat(64),
 	NUXT_MEDIA_BUCKET: mediaBucket,
 	NUXT_MEDIA_ENDPOINT: mediaEndpoint,
 	NUXT_MEDIA_USE_LOCAL: "true",
@@ -141,8 +150,15 @@ before(async () => {
 		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
 		BillingMode: "PAY_PER_REQUEST",
 	}));
+	await dynamodb.send(new CreateTableCommand({
+		TableName: researchIntegrationsTable,
+		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+		BillingMode: "PAY_PER_REQUEST",
+	}));
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: challengesTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: churchesTable });
+	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: researchIntegrationsTable });
 	provider = await startMockOidcProvider({ google: true });
 	const port = await freePort();
 	baseURL = `http://localhost:${port}`;
@@ -171,6 +187,7 @@ after(async () => {
 	try {
 		await dynamodb.send(new DeleteTableCommand({ TableName: churchesTable }));
 		await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
+		await dynamodb.send(new DeleteTableCommand({ TableName: researchIntegrationsTable }));
 	} finally {
 		dynamodb.destroy();
 	}
@@ -284,6 +301,404 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.ok(session.csrfToken);
 	assert.ok(session.expiresAt > Date.now());
 	assert.ok(!JSON.stringify(session).includes("test-access-token"));
+
+	const adminMutationHeaders = {
+		cookie: adminCookie,
+		origin: baseURL,
+		"x-csrf-token": session.csrfToken,
+		"content-type": "application/json",
+	};
+	const issueResearchToken = async (name, scopes, expiresInDays = 30) => {
+		const response = await fetch(`${baseURL}/api/admin/integrations/research/tokens`, {
+			method: "POST",
+			headers: adminMutationHeaders,
+			body: JSON.stringify({ name, scopes, expiresInDays }),
+		});
+		assert.equal(response.status, 201, output);
+		return response.json();
+	};
+	const writeScopes = [
+		"churches:read",
+		"churches:create-draft",
+		"churches:update-draft",
+		"research:write",
+	];
+	const serviceToken = await issueResearchToken("integration test", writeScopes);
+	assert.match(serviceToken.token, /^kri_[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+	assert.ok(!JSON.stringify(serviceToken).includes("tokenHash"));
+	const serviceHeaders = { authorization: "Bearer " + serviceToken.token };
+	const serviceURL = `${baseURL}/api/integrations/research/churches`;
+	const unauthenticatedResearch = await fetch(serviceURL);
+	assert.equal(unauthenticatedResearch.status, 401);
+	assert.match(unauthenticatedResearch.headers.get("cache-control") ?? "", /no-store/);
+	assert.equal((await fetch(`${baseURL}/api/admin/churches`, { headers: serviceHeaders })).status, 401);
+	assert.equal((await fetch(`${baseURL}/api/admin/challenges/2027-01-01/publish`, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: "{}",
+	})).status, 401);
+	assert.equal((await fetch(`${serviceURL}?access_token=not-accepted`, {
+		headers: serviceHeaders,
+	})).status, 400);
+
+	const concurrentRetryToken = await issueResearchToken("concurrent retry test", ["churches:create-draft"]);
+	const concurrentRetryPayload = {
+		idempotencyKey: "create-concurrent-retry-0001",
+		name: "Concurrent Idempotency Draft",
+		place: "Testplaats",
+		country: "Nederland",
+		coordinates: { lat: 51.2, lng: 5.8 },
+		clue: "Concurrent retry clue.",
+		historicalDescription: "Concurrent retry description.",
+	};
+	const concurrentRetryHeaders = {
+		authorization: "Bearer " + concurrentRetryToken.token,
+		"content-type": "application/json",
+	};
+	const concurrentRetryResponses = await Promise.all([1, 2].map(() => fetch(serviceURL, {
+		method: "POST",
+		headers: concurrentRetryHeaders,
+		body: JSON.stringify(concurrentRetryPayload),
+	})));
+	assert.ok(concurrentRetryResponses.every((response) => response.status === 201), output);
+	const concurrentRetryResults = await Promise.all(concurrentRetryResponses.map((response) => response.json()));
+	assert.equal(concurrentRetryResults[0].id, concurrentRetryResults[1].id);
+	const concurrentRetryChurches = await dynamodbDocument.send(new ScanCommand({
+		TableName: churchesTable,
+		FilterExpression: "#name = :name",
+		ExpressionAttributeNames: { "#name": "name" },
+		ExpressionAttributeValues: { ":name": concurrentRetryPayload.name },
+	}));
+	assert.equal(concurrentRetryChurches.Items?.length, 1);
+
+	const readOnlyToken = await issueResearchToken("read-only integration test", ["churches:read"]);
+	assert.equal((await fetch(`${serviceURL}?limit=2`, {
+		headers: { authorization: "Bearer " + readOnlyToken.token },
+	})).status, 200);
+	const fixtureBase = {
+		location: "Fixtureplaats",
+		coordinates: { lat: 51.4, lng: 5.6 },
+		clue: "Fixture clue",
+		historicalDescription: "Fixture description",
+		mediaKey: "private-media-marker",
+		enabled: true,
+	};
+	const legacyFixture = { ...fixtureBase, id: "research-legacy-fixture", name: "Legacy Research Fixture" };
+	const archivedFixture = {
+		...fixtureBase,
+		id: "research-archived-fixture",
+		name: "Archived Research Fixture",
+		enabled: false,
+		management: {
+			status: "archived", place: "Fixtureplaats", country: "Nederland", address: "",
+			difficulty: null, tags: [], photos: [{ originalKey: "private-photo-marker" }],
+			primaryPhotoId: null, version: 3,
+		},
+	};
+	const availableFixture = {
+		...archivedFixture,
+		id: "research-available-fixture",
+		name: "Available Research Fixture",
+		enabled: true,
+		management: { ...archivedFixture.management, status: "available" },
+	};
+	for (const fixture of [legacyFixture, archivedFixture, availableFixture]) {
+		await dynamodbDocument.send(new PutCommand({ TableName: churchesTable, Item: fixture }));
+	}
+	const readOnlyHeaders = { authorization: "Bearer " + readOnlyToken.token };
+	for (const [fixture, status, version] of [
+		[legacyFixture, "available", 0], [archivedFixture, "archived", 3], [availableFixture, "available", 3],
+	]) {
+		const response = await fetch(`${serviceURL}/${fixture.id}`, { headers: readOnlyHeaders });
+		assert.equal(response.status, 200);
+		const text = await response.text();
+		const result = JSON.parse(text);
+		assert.equal(result.status, status);
+		assert.equal(result.version, version);
+		assert.ok(!text.includes("private-media-marker") && !text.includes("private-photo-marker"));
+	}
+	const foundFixtures = [];
+	let cursor;
+	do {
+		const params = new URLSearchParams({ search: "research fixture", limit: "2" });
+		if (cursor) params.set("cursor", cursor);
+		const response = await fetch(`${serviceURL}?${params}`, { headers: readOnlyHeaders });
+		assert.equal(response.status, 200);
+		const page = await response.json();
+		foundFixtures.push(...page.items.map((item) => item.id));
+		cursor = page.nextCursor;
+	} while (cursor);
+	assert.deepEqual(foundFixtures.sort(), [legacyFixture.id, archivedFixture.id, availableFixture.id].sort());
+	const deniedMutationToken = await issueResearchToken("non-draft mutation test", ["churches:update-draft", "research:write"]);
+	for (const fixture of [legacyFixture, archivedFixture, availableFixture]) {
+		for (const [suffix, method, body] of [
+			["", "PATCH", { clue: "Denied" }],
+			["/research", "PUT", { research: {} }],
+		]) {
+			const response = await fetch(`${serviceURL}/${fixture.id}${suffix}`, {
+				method,
+				headers: { authorization: "Bearer " + deniedMutationToken.token, "content-type": "application/json" },
+				body: JSON.stringify({ ...body, version: 3, idempotencyKey: `denied-${method}-${fixture.id}` }),
+			});
+			assert.equal(response.status, 404);
+		}
+		await dynamodbDocument.send(new DeleteCommand({ TableName: churchesTable, Key: { id: fixture.id } }));
+	}
+	const deniedWrite = await fetch(serviceURL, {
+		method: "POST",
+		headers: { authorization: "Bearer " + readOnlyToken.token, "content-type": "application/json" },
+		body: "{}",
+	});
+	assert.equal(deniedWrite.status, 403);
+
+	const draftPayload = {
+		idempotencyKey: "create-service-draft-0001",
+		name: "Service Research Draft",
+		place: "Testplaats",
+		country: "Nederland",
+		coordinates: { lat: 51.1, lng: 5.9 },
+		clue: "Service-only draft clue.",
+		historicalDescription: "Service-only draft description.",
+	};
+	const serviceCreate = await fetch(serviceURL, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify(draftPayload),
+	});
+	assert.equal(serviceCreate.status, 201, output);
+	const serviceChurch = await serviceCreate.json();
+	assert.equal(serviceChurch.status, "draft");
+	assert.equal(serviceChurch.version, 1);
+	assert.ok(!("mediaKey" in serviceChurch));
+	assert.ok(!("photos" in serviceChurch));
+	const retriedCreate = await fetch(serviceURL, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify(draftPayload),
+	});
+	assert.equal(retriedCreate.status, 201);
+	assert.equal((await retriedCreate.json()).id, serviceChurch.id);
+	const changedRetry = await fetch(serviceURL, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify({ ...draftPayload, clue: "Changed after retry." }),
+	});
+	assert.equal(changedRetry.status, 409);
+
+	const forbiddenCreate = await fetch(serviceURL, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify({ ...draftPayload, idempotencyKey: "forbidden-service-0001", status: "available" }),
+	});
+	assert.equal(forbiddenCreate.status, 400);
+	const serviceChurchURL = `${serviceURL}/${serviceChurch.id}`;
+	const serviceRead = await fetch(serviceChurchURL, { headers: serviceHeaders });
+	assert.equal(serviceRead.status, 200);
+	assert.equal((await serviceRead.json()).status, "draft");
+	const serviceUpdatePayload = {
+		version: 1,
+		idempotencyKey: "update-service-draft-0001",
+		clue: "Updated by the scoped service.",
+	};
+	const serviceUpdate = await fetch(serviceChurchURL, {
+		method: "PATCH",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify(serviceUpdatePayload),
+	});
+	assert.equal(serviceUpdate.status, 200, output);
+	const updatedServiceChurch = await serviceUpdate.json();
+	assert.equal(updatedServiceChurch.version, 2);
+	assert.equal(updatedServiceChurch.status, "draft");
+	const replayedUpdate = await fetch(serviceChurchURL, {
+		method: "PATCH",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify(serviceUpdatePayload),
+	});
+	assert.equal(replayedUpdate.status, 200);
+	assert.equal((await replayedUpdate.json()).version, 2);
+	const massAssignment = await fetch(serviceChurchURL, {
+		method: "PATCH",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify({
+			version: 2,
+			idempotencyKey: "mass-assignment-0001",
+			management: { status: "available", enabled: true },
+			status: "available",
+		}),
+	});
+	assert.equal(massAssignment.status, 400);
+
+	const retrievedAt = new Date().toISOString();
+	const research = {
+		verificationStatus: "unverified",
+		osm: null,
+		wikidataQid: null,
+		rijksmonumentId: null,
+		sources: [{
+			id: "service-source-1",
+			kind: "other",
+			url: "https://example.test/church",
+			retrievedAt,
+		}],
+		retrievedAt,
+		verifiedAt: null,
+	};
+	const attachResearch = await fetch(`${serviceChurchURL}/research`, {
+		method: "PUT",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify({
+			version: 2,
+			idempotencyKey: "attach-research-source-0001",
+			research,
+		}),
+	});
+	assert.equal(attachResearch.status, 200, output);
+	const researchedChurch = await attachResearch.json();
+	assert.equal(researchedChurch.version, 3);
+	assert.equal(researchedChurch.research.sources[0].id, "service-source-1");
+
+	const raceCreate = await fetch(serviceURL, {
+		method: "POST",
+		headers: { ...serviceHeaders, "content-type": "application/json" },
+		body: JSON.stringify({
+			...draftPayload,
+			idempotencyKey: "create-status-race-0001",
+			name: "Service Status Race Draft",
+		}),
+	});
+	assert.equal(raceCreate.status, 201);
+	const raceChurch = await raceCreate.json();
+	const adminArchiveURL = `${baseURL}/api/admin/churches/${raceChurch.id}`;
+	const [serviceRaceResponse, adminRaceResponse] = await Promise.all([
+		fetch(`${serviceURL}/${raceChurch.id}`, {
+			method: "PATCH",
+			headers: { ...serviceHeaders, "content-type": "application/json" },
+			body: JSON.stringify({
+				version: raceChurch.version,
+				idempotencyKey: "update-status-race-0001",
+				clue: "Atomic race update.",
+			}),
+		}),
+		fetch(adminArchiveURL, {
+			method: "PATCH",
+			headers: adminMutationHeaders,
+			body: JSON.stringify({ status: "archived", version: raceChurch.version }),
+		}),
+	]);
+	assert.ok([200, 404, 409].includes(serviceRaceResponse.status));
+	assert.ok([200, 409].includes(adminRaceResponse.status));
+	assert.ok(!(serviceRaceResponse.status === 200 && adminRaceResponse.status === 200));
+	const raceFinalResponse = await fetch(adminArchiveURL, { headers: { cookie: adminCookie } });
+	const raceFinal = await raceFinalResponse.json();
+	if (raceFinal.status === "archived") {
+		assert.notEqual(serviceRaceResponse.status, 200);
+		assert.equal((await fetch(`${serviceURL}/${raceChurch.id}`, { headers: serviceHeaders })).status, 200);
+	} else {
+		assert.equal(raceFinal.status, "draft");
+		assert.equal(raceFinal.clue, "Atomic race update.");
+		assert.equal(adminRaceResponse.status, 409);
+	}
+
+	const revocationRaceToken = await issueResearchToken("revocation race test", ["churches:create-draft"]);
+	const revocationRacePayload = {
+		idempotencyKey: "create-revocation-race-0001",
+		name: "Revocation Race Draft",
+		place: "Testplaats",
+		country: "Nederland",
+		coordinates: { lat: 51.3, lng: 5.7 },
+		clue: "Revocation race clue.",
+		historicalDescription: "Revocation race description.",
+	};
+	const [revocationRaceResponse, revokeRaceResponse] = await Promise.all([
+		fetch(serviceURL, {
+			method: "POST",
+			headers: {
+				authorization: "Bearer " + revocationRaceToken.token,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(revocationRacePayload),
+		}),
+		fetch(`${baseURL}/api/admin/integrations/research/tokens/${revocationRaceToken.id}`, {
+			method: "DELETE",
+			headers: adminMutationHeaders,
+		}),
+	]);
+	assert.equal(revokeRaceResponse.status, 200, output);
+	assert.ok([201, 401].includes(revocationRaceResponse.status), output);
+	if (revocationRaceResponse.status === 201) {
+		assert.equal((await revocationRaceResponse.json()).status, "draft");
+	}
+	assert.equal((await fetch(serviceURL, {
+		method: "POST",
+		headers: {
+			authorization: "Bearer " + revocationRaceToken.token,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ ...revocationRacePayload, idempotencyKey: "create-after-revoke-0001" }),
+	})).status, 401);
+
+	const expiredToken = await issueResearchToken("expired integration test", ["churches:read"]);
+	await dynamodbDocument.send(new UpdateCommand({
+		TableName: researchIntegrationsTable,
+		Key: { id: `token:${expiredToken.id}` },
+		UpdateExpression: "SET expiresAt = :past",
+		ExpressionAttributeValues: { ":past": Math.floor(Date.now() / 1000) - 1 },
+	}));
+	assert.equal((await fetch(serviceURL, {
+		headers: { authorization: "Bearer " + expiredToken.token },
+	})).status, 401);
+
+	const rateToken = await issueResearchToken("rate-limit integration test", ["churches:create-draft"]);
+	const rateResponses = [];
+	for (let index = 0; index < 11; index += 1) {
+		rateResponses.push(await fetch(serviceURL, {
+			method: "POST",
+			headers: { authorization: "Bearer " + rateToken.token, "content-type": "application/json" },
+			body: "{}",
+		}));
+	}
+	assert.ok(rateResponses.slice(0, 10).every((response) => response.status === 400));
+	assert.equal(rateResponses[10].status, 429);
+	for (let index = 0; index < 3; index += 1) {
+		assert.equal((await fetch(serviceURL, {
+			method: "POST",
+			headers: { authorization: "Bearer " + rateToken.token, "content-type": "application/json" },
+			body: "{}",
+		})).status, 429);
+	}
+
+	const tokenListResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(tokenListResponse.status, 200);
+	const tokenList = await tokenListResponse.json();
+	assert.ok(tokenList.items.some((item) => item.id === serviceToken.id));
+	assert.ok(!JSON.stringify(tokenList).includes(serviceToken.token));
+	const auditScan = await dynamodbDocument.send(new ScanCommand({
+		TableName: researchIntegrationsTable,
+		Limit: 100,
+		FilterExpression: "#recordType = :audit",
+		ExpressionAttributeNames: { "#recordType": "recordType" },
+		ExpressionAttributeValues: { ":audit": "audit" },
+	}));
+	const auditEvents = auditScan.Items ?? [];
+	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 401));
+	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 403));
+	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 429));
+	assert.equal(auditEvents.filter((item) => item.serviceId === rateToken.id && item.statusCode === 429).length, 1);
+	assert.ok(!JSON.stringify(auditEvents).includes(serviceToken.token));
+
+	const revokedTokenResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens/${serviceToken.id}`, {
+		method: "DELETE",
+		headers: adminMutationHeaders,
+	});
+	assert.equal(revokedTokenResponse.status, 200);
+	assert.equal((await fetch(serviceURL, { headers: serviceHeaders })).status, 401);
+
+	const researchChurches = await dynamodbDocument.send(new ScanCommand({ TableName: churchesTable }));
+	await Promise.all((researchChurches.Items ?? []).map((item) =>
+		dynamodbDocument.send(new DeleteCommand({ TableName: churchesTable, Key: { id: item.id } })),
+	));
 
 	const emptyDashboardResponse = await fetch(`${baseURL}/api/admin/dashboard`, {
 		headers: { cookie: adminCookie },
