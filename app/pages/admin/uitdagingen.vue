@@ -10,7 +10,42 @@
 		<p v-if="error" class="challenge-admin__message challenge-admin__message--error" role="alert">{{ error }}</p>
 		<p v-if="notice" class="challenge-admin__message" role="status">{{ notice }}</p>
 
-		<section class="challenge-calendar" aria-labelledby="calendar-heading">
+		<section class="challenge-planning" aria-labelledby="planning-heading">
+			<h2 id="planning-heading">Uitdagingen plannen</h2>
+			<p>Genereer één dag of maximaal 90 dagen. Bestaande concepten en publicaties blijven ongewijzigd.</p>
+			<div class="challenge-planning__controls">
+				<label>Van <input v-model="planningStart" type="date" :min="today" :disabled="planningBusy"></label>
+				<label>Tot en met <input v-model="planningEnd" type="date" :min="today" :disabled="planningBusy"></label>
+				<button class="button button--primary" type="button" :disabled="planningUnavailable || !planningStart || !planningEnd" @click="generateRange">
+					{{ planningBusy ? "Bezig…" : "Concepten genereren" }}
+				</button>
+			</div>
+			<p v-if="dirty">Sla eerst je wijzigingen op voordat je de planning gebruikt.</p>
+			<div v-if="planningResults.length">
+				<p>Controleer en bewerk elk concept via de datum voordat je publiceert. Selecteer daarna de gewenste concepten.</p>
+				<ul class="challenge-planning__results">
+					<li v-for="result in planningResults" :key="result.date">
+						<label v-if="result.challengeStatus === 'draft' && result.version">
+							<input v-model="result.selected" type="checkbox" :disabled="planningUnavailable" @change="publicationConfirmed = false">
+							Selecteer {{ result.date }}
+						</label>
+						<button class="button button--secondary" type="button" :disabled="planningUnavailable" @click="openPlanningDate(result.date)">{{ result.date }} bekijken</button>
+						<span>{{ planningResultLabel(result) }}</span>
+					</li>
+				</ul>
+				<label v-if="selectedPlanningEntries.length">
+					<input v-model="publicationConfirmed" type="checkbox" :disabled="planningUnavailable">
+					Ik bevestig publicatie en vergrendeling van {{ selectedPlanningEntries.length }} geselecteerde uitdagingen.
+				</label>
+				<div>
+					<button class="button button--primary" type="button" :disabled="planningUnavailable || !publicationConfirmed || !selectedPlanningEntries.length" @click="publishRange">
+						Geselecteerde uitdagingen publiceren
+					</button>
+				</div>
+			</div>
+		</section>
+
+		<section class="challenge-calendar" aria-labelledby="calendar-heading" :inert="planningBusy || dirty">
 			<div class="challenge-calendar__navigation">
 				<button class="button button--secondary" type="button" :disabled="loadingCalendar || saving" aria-label="Vorige maand" @click="changeMonth(-1)">←</button>
 				<h2 id="calendar-heading">{{ monthLabel }}</h2>
@@ -47,7 +82,7 @@
 			</p>
 		</section>
 
-		<section v-if="selectedDate" class="challenge-editor" aria-labelledby="editor-heading">
+		<section v-if="selectedDate" class="challenge-editor" aria-labelledby="editor-heading" :inert="planningBusy">
 			<h2 id="editor-heading">Uitdaging voor {{ selectedDate }}</h2>
 			<p v-if="loadingChallenge" role="status">Uitdaging laden…</p>
 			<template v-else>
@@ -57,6 +92,7 @@
 				<p v-else-if="isPast(selectedDate)" class="challenge-admin__message">
 					Deze datum is voorbij; bestaande gegevens zijn alleen-lezen.
 				</p>
+				<p v-if="selectedSource">Herkomst: {{ selectedSource === "automatic" ? "automatisch" : "handmatig" }}.</p>
 				<template v-if="canEdit">
 					<label class="challenge-editor__search">
 						Kerken zoeken
@@ -103,6 +139,9 @@
 					<div class="challenge-editor__actions">
 						<button class="button button--primary" type="button" :disabled="saving || !dirty" @click="saveDraft">
 							{{ saving ? "Opslaan…" : "Concept opslaan" }}
+						</button>
+						<button v-if="dirty" class="button button--secondary" type="button" :disabled="saving" @click="selectDate(selectedDate)">
+							Wijzigingen verwerpen
 						</button>
 						<button class="button button--secondary" type="button" :disabled="saving || dirty || version === null" @click="validateDraft">
 							Controleer publicatie
@@ -159,6 +198,16 @@ interface ChallengeRecord {
 	status: "draft" | "published";
 	version: number;
 	rounds: ChallengeRound[];
+	source?: "automatic" | "manual";
+}
+
+interface PlanningResult {
+	date: string;
+	status: "generated" | "skipped" | "published" | "error";
+	challengeStatus?: "draft" | "published";
+	version?: number;
+	message?: string;
+	selected: boolean;
 }
 
 interface ChurchPhoto {
@@ -205,6 +254,12 @@ const selectedDate = ref("");
 const rounds = ref<ChallengeRound[]>([]);
 const version = ref<number | null>(null);
 const selectedStatus = ref<"draft" | "published" | null>(null);
+const selectedSource = ref<"automatic" | "manual" | null>(null);
+const planningStart = ref(initialDate.value);
+const planningEnd = ref(initialDate.value);
+const planningBusy = ref(false);
+const planningResults = ref<PlanningResult[]>([]);
+const publicationConfirmed = ref(false);
 const churches = ref<AdminChurch[]>([]);
 const churchSearch = ref("");
 const loadingCalendar = ref(false);
@@ -259,6 +314,80 @@ const calendarDays = computed(() => {
 	});
 });
 const canEdit = computed(() => Boolean(selectedDate.value && !isPast(selectedDate.value) && selectedStatus.value !== "published"));
+const planningUnavailable = computed(() => planningBusy.value || dirty.value || saving.value || loadingCalendar.value || loadingChallenge.value);
+const selectedPlanningEntries = computed(() => planningResults.value
+	.filter((result) => result.selected && result.challengeStatus === "draft" && result.version)
+	.map((result) => ({ date: result.date, version: result.version! })));
+
+function planningResultLabel(result: PlanningResult): string {
+	if (result.message) return result.message;
+	if (result.status === "generated") return "Concept gegenereerd.";
+	if (result.status === "published") return "Gepubliceerd en vergrendeld.";
+	if (result.status === "skipped") return result.challengeStatus === "published"
+		? "Overgeslagen: al gepubliceerd." : "Overgeslagen: bestaand concept behouden.";
+	return "Niet gelukt.";
+}
+
+async function generateRange() {
+	if (planningUnavailable.value) return;
+	planningBusy.value = true;
+	error.value = "";
+	notice.value = "";
+	publicationConfirmed.value = false;
+	try {
+		const response = await $fetch<{ results: Omit<PlanningResult, "selected">[] }>("/api/admin/challenges/generate", {
+			method: "POST",
+			headers: { "x-csrf-token": csrfToken.value },
+			body: { startDate: planningStart.value, endDate: planningEnd.value },
+		});
+		planningResults.value = response.results.map((result) => ({ ...result, selected: false }));
+		await loadCalendar(selectedDate.value);
+	} catch (errorValue) {
+		error.value = requestError(errorValue, "Genereren is niet gelukt.");
+	} finally {
+		planningBusy.value = false;
+	}
+}
+
+async function openPlanningDate(date: string) {
+	if (planningUnavailable.value) return;
+	planningBusy.value = true;
+	try {
+		month.value = date.slice(0, 7);
+		await loadCalendar(date);
+	} finally {
+		planningBusy.value = false;
+	}
+}
+
+async function publishRange() {
+	if (planningUnavailable.value || !publicationConfirmed.value || !selectedPlanningEntries.value.length) return;
+	planningBusy.value = true;
+	error.value = "";
+	notice.value = "";
+	const requested = selectedPlanningEntries.value;
+	publicationConfirmed.value = false;
+	try {
+		const response = await $fetch<{ results: { date: string; status: "published" | "skipped" | "error"; message?: string }[] }>("/api/admin/challenges/bulk-publish", {
+			method: "POST",
+			headers: { "x-csrf-token": csrfToken.value },
+			body: { confirmed: true, entries: requested },
+		});
+		for (const result of response.results) {
+			const current = planningResults.value.find((item) => item.date === result.date);
+			if (!current) continue;
+			current.status = result.status;
+			current.message = result.message;
+			current.selected = false;
+			if (result.status !== "error") current.challengeStatus = "published";
+		}
+		await loadCalendar(selectedDate.value);
+	} catch (errorValue) {
+		error.value = requestError(errorValue, "Publiceren is niet gelukt. Controleer de resultaten en probeer opnieuw.");
+	} finally {
+		planningBusy.value = false;
+	}
+}
 
 function isPast(date: string): boolean {
 	return date < today.value;
@@ -342,6 +471,7 @@ async function selectDate(date: string) {
 	rounds.value = [];
 	version.value = null;
 	selectedStatus.value = null;
+	selectedSource.value = null;
 	preview.value = null;
 	previewIndex.value = 0;
 	previewReveal.value = false;
@@ -360,6 +490,20 @@ async function selectDate(date: string) {
 			Array.from({ length: 5 }, () => ({ churchId: null, photoId: null }));
 		version.value = challenge?.version ?? null;
 		selectedStatus.value = challenge?.status ?? null;
+		selectedSource.value = challenge?.source ?? null;
+		const planned = planningResults.value.find((item) => item.date === date);
+		if (planned && challenge) {
+			if (planned.version !== challenge.version || planned.challengeStatus !== challenge.status) {
+				planned.selected = false;
+				publicationConfirmed.value = false;
+			}
+			planned.version = challenge.version;
+			planned.challengeStatus = challenge.status;
+			if (challenge.status === "published") {
+				planned.status = "published";
+				planned.message = undefined;
+			}
+		}
 		await loadChurches();
 	} catch (errorValue) {
 		if (request === challengeRequest) error.value = requestError(errorValue, "De uitdaging kon niet worden geladen.");
@@ -404,6 +548,14 @@ async function saveDraft() {
 		if (request !== challengeRequest) return;
 		version.value = result.challenge.version;
 		selectedStatus.value = result.challenge.status;
+		const planned = planningResults.value.find((item) => item.date === selectedDate.value);
+		if (planned) {
+			planned.version = result.challenge.version;
+			planned.challengeStatus = "draft";
+			planned.message = undefined;
+			planned.selected = false;
+			publicationConfirmed.value = false;
+		}
 		dirty.value = false;
 		preview.value = null;
 		notice.value = "Het concept is opgeslagen.";
@@ -455,6 +607,14 @@ async function publish() {
 		version.value = result.challenge.version;
 		selectedStatus.value = "published";
 		dirty.value = false;
+		const planned = planningResults.value.find((item) => item.date === date);
+		if (planned) {
+			planned.status = "published";
+			planned.challengeStatus = "published";
+			planned.message = undefined;
+			planned.selected = false;
+			publicationConfirmed.value = false;
+		}
 		notice.value = "De uitdaging is gepubliceerd en vergrendeld.";
 		preview.value = null;
 	} catch (errorValue) {
@@ -550,6 +710,7 @@ onBeforeUnmount(() => {
 
 .challenge-admin__heading,
 .challenge-calendar__navigation,
+.challenge-planning__controls,
 .challenge-editor__actions,
 .challenge-round__actions,
 .challenge-preview__actions {
@@ -560,7 +721,21 @@ onBeforeUnmount(() => {
 	gap: 0.75rem;
 }
 
+.challenge-planning__results {
+	display: grid;
+	gap: 0.75rem;
+	padding-left: 1.5rem;
+}
+
+.challenge-planning__results li {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}
+
 .challenge-calendar,
+.challenge-planning,
 .challenge-editor,
 .challenge-preview {
 	border: 1px solid var(--color-border);

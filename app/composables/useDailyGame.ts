@@ -113,7 +113,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 		} catch (error) {
 			console.error("De uitdaging kon niet worden geladen.", error);
 			notice.value = statusCode(error) === 503
-				? "Er zijn nog niet genoeg beschikbare kerken voor deze uitdaging. Probeer het later opnieuw."
+				? "De uitdaging is tijdelijk niet beschikbaar. Probeer het later opnieuw."
 				: "De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
 		}
 	}
@@ -134,20 +134,20 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	async function recover(error: unknown, message: string): Promise<void> {
 		console.error(message, error);
 		notice.value = statusCode(error) === 503
-			? "Er zijn nog niet genoeg beschikbare kerken voor deze uitdaging. Probeer het later opnieuw."
+			? "De uitdaging is tijdelijk niet beschikbaar. Probeer het later opnieuw."
 			: message;
 		try {
 			const restored = await provider.restoreGame();
 			session.value = restored ? restoreDraft(restored) : null;
 			await refreshProviderViews();
-			if (!restored) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+			if (!restored && statusCode(error) !== 503) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
 		} catch (restoreError) {
 			if (restoreError && typeof restoreError === "object" && "statusCode" in restoreError && restoreError.statusCode === 410) {
 				session.value = null;
 				sessionExpired = true;
 				saveDraft();
 				await refreshProviderViews();
-				notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+				if (statusCode(error) !== 503) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
 			} else {
 				console.error("De spelvoortgang kon niet worden hersteld.", restoreError);
 			}

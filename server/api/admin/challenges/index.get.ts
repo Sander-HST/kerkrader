@@ -11,6 +11,6 @@ export default defineEventHandler(async (event) => {
 	return {
 		month,
 		today: getAmsterdamDate(),
-		entries: challenges.map(({ id, status, version }) => ({ date: id, status, version })),
+		entries: challenges.map(({ id, status, version, source }) => ({ date: id, status, version, source: source ?? "manual" })),
 	};
 });
