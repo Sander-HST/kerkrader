@@ -123,7 +123,6 @@ resource "aws_cloudfront_origin_request_policy" "api" {
         "User-Agent",
         "X-Forwarded-For",
         "X-Forwarded-Host",
-        "X-Forwarded-Proto",
       ]
     }
   }
