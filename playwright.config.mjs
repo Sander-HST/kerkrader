@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
 	testDir: "./tests/e2e",
+	testIgnore: "game-map-custom.spec.mjs",
 	timeout: 120_000,
 	expect: { timeout: 15_000 },
 	workers: 1,
@@ -18,5 +19,10 @@ export default defineConfig({
 		url: "http://127.0.0.1:4179/api/daily",
 		timeout: 120_000,
 		reuseExistingServer: false,
+		env: {
+			NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL: "",
+			NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL: "",
+			NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL: "",
+		},
 	},
 });

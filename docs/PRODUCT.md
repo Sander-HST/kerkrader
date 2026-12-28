@@ -2,7 +2,7 @@
 
 ## Product concept
 
-Kerkrader.nl is a Dutch-language church-geography guessing game. Each day, players work through a challenge of church locations: inspect a church photograph, read contextual clues, place a geographical guess on an interactive satellite map, then reveal the church and see how far away the guess was. Distance determines the round score; the completed challenge shows a total and a spoiler-free share summary.
+Kerkrader.nl is a Dutch-language church-geography guessing game. Each day, players work through a challenge of church locations: inspect a church photograph, read contextual clues, place a geographical guess on Kerkrader's historical Netherlands map, then reveal the church and see how far away the guess was. Distance determines the round score; the completed challenge shows a total and a spoiler-free share summary.
 
 The visual identity should feel warm and subtly church-themed rather than solemn: paper and stone neutrals, moss and brick accents, church silhouettes, and editorial typography. The experience should work on desktop and mobile, be keyboard-usable where practical, and present clear labels, status, and non-map ways to place a guess. Accessibility is a product requirement, not a claim that the current UI has passed a formal conformance audit.
 
@@ -10,13 +10,13 @@ The visual identity should feel warm and subtly church-themed rather than solemn
 
 - One shared daily challenge, dated using the Europe/Amsterdam calendar day.
 - A short sequence of church photographs and contextual clues.
-- A satellite map for placing and revising a location guess; reveal the correct place after submission.
+- The historical national map for placing and revising a location guess; reveal the correct place after submission.
 - A distance and score for each round, followed by a total challenge result.
 - Reveal feedback uses the server-reported distance for presentation only: under 1 km, under 25 km, under 100 km, and 100 km or more. It does not change scoring.
 - Progress restoration during the current local day and a spoiler-free result-sharing option.
 - Dutch player-facing copy, responsive presentation, and accessible feedback/controls.
 
-The local game currently has five rounds. Administrators can draft and publish a fixed five-church selection for an Amsterdam date; dates without a published selection retain a deterministic rotation as a transitional fallback. The five seed records are local test data and may use schematic placeholder images only in explicit local mode; they are not the final curated dataset.
+The local game currently has five rounds. Administrators can draft and publish a fixed five-church selection for an Amsterdam date or generate drafts for review. A missing current-day publication is generated and frozen before play. The five seed records are local test data and may use schematic placeholder images only in explicit local mode; they are not the final curated dataset.
 
 ## Non-goals and boundaries
 
@@ -34,7 +34,7 @@ The public municipality link on the landing page is a lighthearted external link
 
 - Final church dataset size, inclusion/curation criteria, factual review, and geographic coverage.
 - Photo sourcing, licensing, attribution, and image descriptions.
-- Whether Esri imagery is acceptable for public production use, given its current service terms, attribution, availability, and rate limits.
+- Production map archive publication, glyph hosting, attribution and ODbL notice review.
 - Final distance-to-score curve and whether the current exponential curve should be retained.
 - Production session persistence and whether completed challenges remain available after the day rolls over.
 

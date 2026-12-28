@@ -13,7 +13,7 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 ## 2. Playable frontend MVP
 
 - **Objective:** let a player complete a daily multi-round church-location challenge.
-- **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; satellite map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
+- **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; historical map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
 - **Acceptance criteria:** player can complete all challenge rounds, revisit progress during the daily challenge, see correct answer and per-round result only after guessing, and share a result without church answers.
 - **Dependencies:** application foundation and a defined provider contract.
 - **Status:** local API-backed flow is implemented. Its five-record dataset repeats and imagery is placeholder art.
@@ -86,7 +86,14 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 
 - **Objective:** let the administrator compose, preview, and publish one immutable shared five-round challenge for a current or future Amsterdam date.
 - **Deliverables:** protected date calendar and editor; ordered unique church/photo selections; optimistic draft and atomic publish operations; private frozen snapshots used by daily/start/resume/guess; schedule-based church usage metadata; local table setup and documented production table permissions.
-- **Acceptance criteria:** malformed or stale writes and ineligible churches cannot publish; public responses expose only stable safe round prompts; published snapshots survive catalog changes; missing dates use the explicitly transitional deterministic fallback; admin preview does not create a game session.
+- **Acceptance criteria:** malformed or stale writes and ineligible churches cannot publish; public responses expose only stable safe round prompts; published snapshots survive catalog changes; admin preview does not create a game session.
 - **Dependencies:** merged A1 and A2; production table/IAM configuration is an infrastructure-owner follow-up.
 - **Status:** application implementation and focused tests are present. The production `daily-challenges` table, scoped Lambda permissions, production content, and deployment remain unverified.
+
+## 12. Challenge generation
+
+- **Objective:** generate reviewable drafts and automatically freeze a missing current-day challenge without replacing manual work.
+- **Deliverables:** bounded date-range generation and explicit bulk publication; shared server-side eligible-church selection; conditional missing-day publication.
+- **Acceptance criteria:** fewer than five eligible churches fails closed; concurrent readers and publishers use one immutable snapshot; draft and published dates are not overwritten.
+- **Status:** application implementation is present; production infrastructure and deployment remain unverified.
 

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22.24.0 and npm 10.9.9, pinned in `package.json` under `engines`. Use a Node version manager to select Node 22.24.0 and ensure its bundled npm 10.9.9 is first on `PATH`.
+- Node.js 26.14.0 and npm 12.2.3, pinned in `package.json` under `engines`. Use a Node version manager to select Node 26.14.0 and ensure npm 12.2.3 is first on `PATH`.
 - Docker with the Compose plugin for DynamoDB Local and its integration test.
 - Terraform 1.17.x only when validating infrastructure locally; CI uses 1.17.3.
 
@@ -18,7 +18,7 @@ npm ci
 git diff --exit-code -- package-lock.json
 ```
 
-The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Node 22.24.0 includes npm 10.9.9; if another npm takes precedence, correct `PATH` or install the pinned npm version.
+The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Ensure Node 26.14.0 and npm 12.2.3 are both selected; if another npm takes precedence, correct `PATH` or install the pinned npm version.
 
 ## Dependency updates and branch reconciliation
 
@@ -27,7 +27,7 @@ The check prints the selected versions and fails with guidance on a mismatch. It
 - When reconciling a stale feature branch after main changes, first integrate current main with the maintainer's approval and preserve all intended manifest changes from both sides. If the branch has no dependency changes, retain main's current lockfile instead of regenerating it. If both sides changed dependencies, resolve the manifests deliberately, reconcile the lockfile using the pinned toolchain, review the complete diff against both parents, and retain necessary peer placements. Never accept a stale conflicting lockfile merely to resolve a conflict. Run the clean-install commands and relevant tests; use a normal corrective commit, not a force push.
 - If `npm ci` reports a missing lockfile entry, verify the toolchain and branch ancestry first. Reconcile against current main and the intended manifests; do not fall back to `npm install` in CI. Review any necessary lockfile-only repair for unrelated changes, then repeat the clean install on Linux and Windows.
 
-The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the tables `churches`, `game-sessions`, and `daily-challenges`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values configure map tiles at build time; keep their provider and attribution consistent.
+The local `dev`, `db:init`, `db:seed`, and `test:db` commands explicitly load `.env.example` first and `.env` second, if present; process environment variables take precedence. Copy `.env.example` to `.env` only when overriding local defaults. The example selects local mode, points DynamoDB at `http://localhost:8000`, and names the tables `churches`, `game-sessions`, and `daily-challenges`. It contains no credentials for AWS. Keep real secrets and local `.env` files untracked. The optional `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` values apply only to the separate admin church-location editor.
 
 The same file configures local media storage: `NUXT_MEDIA_BUCKET=church-media`, `NUXT_MEDIA_ENDPOINT=http://localhost:9000`, `NUXT_MEDIA_USE_LOCAL=true`, and the browser base URL (`http://localhost:9000/church-media`). Development-only MinIO credentials are read from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. They are for local MinIO only; do not reuse them in AWS or expose them through public runtime configuration. The development server refuses to initialize media storage unless local mode is explicitly enabled, preventing accidental AWS access from local development. No AWS account is needed for local storage.
 
@@ -96,7 +96,9 @@ Processed keys are `media/churches/{opaque-uuid}/original.webp` and `media/churc
 
 To verify persistence, upload a photo through the admin UI, restart MinIO with `docker compose restart minio`, then reload the admin page and game. `docker compose down` retains named volumes; do not add `-v` if you want to keep local data. Gameplay and admin integration tests require DynamoDB Local and MinIO.
 
-`npm run db:init` creates the date-keyed `daily-challenges` table idempotently; it does not erase existing drafts or publications. The table uses a string `id` partition key containing `YYYY-MM-DD`, with no TTL or secondary index. Local seed data has no scheduled challenge by default, so daily gameplay continues to exercise the documented deterministic compatibility fallback until a date is published.
+`npm run db:init` creates the `daily-challenges` table idempotently; it does not erase existing drafts or publications. The table uses a string `id` partition key, with no TTL or secondary index. Local seed data has no scheduled challenge by default, so the first daily request generates and persists a challenge. If an unpublished draft exists for that day, it is retained separately and is not published automatically.
+
+In **Uitdagingen**, generate one date or a range of at most 90 days. Existing drafts and published dates are skipped; review and edit generated drafts before selecting them and confirming bulk publication. A date remains locked once published. The calendar API reports the publication source for downstream admin status; an absent calendar entry represents a missing date.
 
 The initializer and seed script require explicit local mode and a loopback HTTP endpoint. The npm commands supply these from the local example configuration by default; direct script invocation must provide them explicitly. The seed upserts five stable IDs and does not delete other records. The initializer also creates the `game-sessions` table and enables TTL. Sessions expire after two days or at the next Amsterdam day; the HttpOnly cookie contains the bearer credential. In development, the `NUXT_PUBLIC_DEV_GAME_RESET_ENABLED` feature flag enables **Opnieuw beginnen (ontwikkeling)** on the landing and results pages. The local example sets it to `true`; set it to `false` in `.env` and restart the development server to disable the control and endpoint. Reset clears the browser's session cookie and draft. The endpoint also requires development mode and a loopback DynamoDB Local endpoint; it does not delete church records, media, or the abandoned session, which expires via TTL. Old browser-only mock progress is discarded rather than imported as authoritative state.
 
@@ -203,6 +205,8 @@ The CI workflow runs these application checks, DynamoDB Local integration, deplo
 
 ## Troubleshooting
 
+- **Gameplay map unavailable:** run the documented local PMTiles byte-range server and verify `NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` in `.env`; production uses `/maps/manifests/active.json`. The game displays a retry message and retains coordinate entry when map data is unavailable.
+- **Map labels unavailable:** set `NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL` to an approved self-hosted Noto Serif glyph range endpoint. Geographic map layers and church-emphasis hints work without glyph labels.
 - **DynamoDB Local connection refused:** ensure Docker is running and `docker compose up -d` completed; check `docker compose ps`.
 - **Local church image is still the placeholder:** confirm MinIO is running, the browser base URL in `.env` points to the local bucket, the church has an uploaded primary photo, and the bucket contains the processed WebP objects. Check `docker compose logs minio-ready minio-bucket-init minio-public-read-init` for initialization errors.
 - **Database initialization hangs:** check `docker compose logs dynamodb-local` for SQLite errors. If the data directory is not writable, restart with `docker compose up -d` so the volume initialization service can fix its ownership; do not remove the volume to troubleshoot.
@@ -210,7 +214,6 @@ The CI workflow runs these application checks, DynamoDB Local integration, deplo
 - **No churches available:** run `npm run db:seed` after initializing the local tables.
 - **Port already allocated:** stop or reconfigure the conflicting service before starting Compose; do not remove its data.
 - **Integration test cannot run without local mode:** `test:db` intentionally fails unless the local-mode flag and endpoint are configured. Do not point it at production.
-- **Map is blank or imagery terms differ:** check the build-time tile URL and matching attribution. The default Esri imagery endpoint may be subject to provider terms, attribution, rate limits, and availability.
 - **Terraform version mismatch:** use Terraform 1.17.x, as required by the infrastructure version constraint.
 - **Terraform initialization asks for a backend:** use the documented `-backend=false` validation command. Production deployment requires a separately bootstrapped state bucket and authorized workflow inputs; follow the documented, explicitly authorized local bootstrap procedure in [Deployment](DEPLOYMENT.md).
 

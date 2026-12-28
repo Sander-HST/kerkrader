@@ -2,14 +2,14 @@
 
 **A daily geography game about finding Dutch churches.**
 
-Kerkrader.nl turns church architecture and geography into a five-round guessing game. Read a clue, study the church image, and place a pin on a satellite map. Each reveal shows the real location, your distance from it, and points earned. Finish the challenge and share your score without spoiling the answers.
+Kerkrader.nl turns church architecture and geography into a five-round guessing game. Read a clue, study the church image, and place a pin on a historical map of the Netherlands. Each reveal shows the real location, your distance from it, and points earned. Finish the challenge and share your score without spoiling the answers.
 
 > **Project status:** Local gameplay uses Nitro and DynamoDB Local for authoritative sessions and scoring. Church images are placeholders and the five-record dataset repeats. Production infrastructure includes a sessions table in Terraform but has not been deployed or verified.
 
 ## The experience
 
 - **A new daily challenge:** five churches in an order determined by the Amsterdam calendar date.
-- **Explore and guess:** navigate satellite imagery, place a marker, and adjust it before submitting. Coordinates can also be entered manually.
+- **Explore and guess:** navigate the historical map, place a marker, and adjust it before submitting. Coordinates can also be entered manually.
 - **Learn from the reveal:** see the church, the correct location, your distance, and a distance-based score of up to 1,000 points per round.
 - **Pick up where you left off:** server-side progress and a locally saved unsubmitted marker are restored for the current challenge.
 - **Share without spoilers:** results can be shared or copied without revealing the church names or locations.
@@ -19,7 +19,7 @@ The interface is in Dutch and designed for desktop and mobile, with a warm, unde
 ## Engineering highlights
 
 - **Typed game boundary:** an asynchronous API-backed `GameProvider` separates Vue presentation from server game operations.
-- **Interactive map:** Leaflet displays configurable satellite imagery inside a client-only boundary, keeping the Nuxt application compatible with prerendering.
+- **Interactive map:** MapLibre renders the national PMTiles archive inside a client-only boundary, keeping the Nuxt application compatible with prerendering.
 - **Full-stack foundation:** Nuxt 4, Vue 3, TypeScript, and Nitro sit alongside a DynamoDB repository and local database integration tests.
 - **Serverless infrastructure:** Terraform defines a private S3 and CloudFront frontend, plus API Gateway, a Nitro Lambda, and on-demand DynamoDB. GitHub Actions uses AWS OIDC for manual, versioned releases; see [Deployment](docs/DEPLOYMENT.md).
 
@@ -27,7 +27,7 @@ The local seed data is not bundled into the browser; answers and scores come fro
 
 ## Run locally
 
-Requires Node.js 22.24.0 and npm 10.9.9, pinned in `package.json`; see [Development](docs/DEVELOPMENT.md) for toolchain setup:
+Requires Node.js 26.14.0 and npm 12.2.3, pinned in `package.json`; see [Development](docs/DEVELOPMENT.md) for toolchain setup:
 
 ```powershell
 npm ci
