@@ -120,8 +120,9 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 | `NUXT_DYNAMODB_SESSIONS_TABLE` / `DYNAMODB_SESSIONS_TABLE` | Sessions table name | Defaults to `game-sessions`. |
 | `NUXT_DYNAMODB_CHALLENGES_TABLE` / `DYNAMODB_CHALLENGES_TABLE` | Date-keyed challenge table name | Defaults to `daily-challenges`; private draft/published items, no TTL. |
 | `NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE` | Private service token, rate-limit, idempotency, and audit records | Defaults to `research-integrations`; DynamoDB TTL uses `expiresAt`. |
+| `NUXT_DYNAMODB_MEDIA_CLEANUPS_TABLE` | Durable pending media cleanup operations | Defaults to `media-cleanups`; intentionally has no TTL. |
 | `NUXT_RESEARCH_TOKEN_PEPPER` | HMAC key used to hash research service tokens | Server-only protected secret; at least 32 characters and required for the integration API and token issuance. Rotating it invalidates every token. |
-| `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side media writes | Local uses `church-media`; production Lambda config supplies the bucket name, but its role still needs object permissions. |
+| `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side media writes | Local uses `church-media`; production Terraform config scopes Nitro writes/deletes and cleanup deletes to `media/churches/*`. |
 | `NUXT_MEDIA_ENDPOINT` | Optional S3-compatible endpoint | Local MinIO uses `http://localhost:9000`; leave unset in production. |
 | `NUXT_MEDIA_USE_LOCAL` | Enable path-style MinIO access and local-only credentials | Set to `true` only for local development; production uses the Lambda IAM role. |
 | `NUXT_MEDIA_ACCESS_KEY` / `NUXT_MEDIA_SECRET_KEY` | Local MinIO credentials | Server-only; the local example inherits development values from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. Do not set these in AWS. |
