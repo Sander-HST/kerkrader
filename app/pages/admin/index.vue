@@ -13,6 +13,7 @@
 		<nav class="dashboard__navigation" aria-label="Beheer">
 			<NuxtLink to="/admin/uitdagingen">Uitdagingen plannen</NuxtLink>
 			<NuxtLink to="/admin/kerken">Kerken beheren</NuxtLink>
+			<NuxtLink to="/admin/integraties">Integraties beheren</NuxtLink>
 		</nav>
 
 		<p v-if="loading" role="status">Overzicht laden…</p>

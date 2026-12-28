@@ -14,11 +14,15 @@ export default defineEventHandler(async (event) => {
 	return {
 		items: page.items.map((item) => ({
 			id: typeof item.id === "string" ? item.id.slice("token:".length) : "",
-			name: item.name,
-			scopes: item.scopes,
-			createdAt: item.createdAt,
-			expiresAt: item.expiresAt,
-			revokedAt: item.revokedAt ?? null,
+			name: typeof item.name === "string" ? item.name : "",
+			scopes: Array.isArray(item.scopes)
+				? item.scopes.filter((scope): scope is string => typeof scope === "string")
+				: [],
+			createdAt: typeof item.createdAt === "string" ? item.createdAt : null,
+			expiresAt: typeof item.expiresAt === "number"
+				? new Date(item.expiresAt * 1000).toISOString()
+				: null,
+			revokedAt: typeof item.revokedAt === "string" ? item.revokedAt : null,
 		})),
 		nextCursor: page.nextCursor,
 	};

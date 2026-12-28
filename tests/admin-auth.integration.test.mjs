@@ -738,6 +738,13 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	} while (tokenCursor);
 	assert.ok(listedTokens.some((item) => item.id === serviceToken.id));
 	assert.ok(!JSON.stringify(listedTokens).includes(serviceToken.token));
+	const listedServiceToken = listedTokens.find((item) => item.id === serviceToken.id);
+	assert.equal(listedServiceToken.name, "integration test");
+	assert.deepEqual(listedServiceToken.scopes, writeScopes);
+	assert.match(listedServiceToken.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+	assert.equal(listedServiceToken.expiresAt, serviceToken.expiresAt);
+	assert.equal(listedServiceToken.revokedAt, null);
+	assert.ok(!JSON.stringify(listedServiceToken).includes("tokenHash"));
 	const auditEvents = [];
 	let auditCursor;
 	do {
@@ -768,7 +775,15 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		headers: adminMutationHeaders,
 	});
 	assert.equal(revokedTokenResponse.status, 200);
+	assert.equal((await revokedTokenResponse.json()).id, serviceToken.id);
 	assert.equal((await fetch(serviceURL, { headers: serviceHeaders })).status, 401);
+	const revokedListResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(revokedListResponse.status, 200);
+	const revokedList = await revokedListResponse.json();
+	const revokedServiceToken = revokedList.items.find((item) => item.id === serviceToken.id);
+	assert.match(revokedServiceToken.revokedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
 	const researchChurches = await dynamodbDocument.send(new ScanCommand({ TableName: churchesTable }));
 	await Promise.all((researchChurches.Items ?? []).map((item) =>

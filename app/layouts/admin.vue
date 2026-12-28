@@ -6,6 +6,7 @@
 				<NuxtLink to="/admin" :aria-current="$route.path === '/admin' ? 'page' : undefined">Overzicht</NuxtLink>
 				<NuxtLink to="/admin/uitdagingen" :aria-current="$route.path.startsWith('/admin/uitdagingen') ? 'page' : undefined">Uitdagingen</NuxtLink>
 				<NuxtLink to="/admin/kerken" :aria-current="$route.path.startsWith('/admin/kerken') ? 'page' : undefined">Kerken</NuxtLink>
+				<NuxtLink to="/admin/integraties" :aria-current="$route.path.startsWith('/admin/integraties') ? 'page' : undefined">Integraties</NuxtLink>
 				<span>{{ identity.email }}</span>
 				<button type="button" :disabled="loggingOut" @click="logout">
 					{{ loggingOut ? "Afmelden…" : "Afmelden" }}

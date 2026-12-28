@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { builtinModules } from "node:module";
 import { join, resolve } from "node:path";
@@ -8,6 +9,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { build } from "esbuild";
+import { loadConfiguration } from "../tools/mcp-credentials.ts";
 
 const names = ["add_church_source", "create_church_draft", "get_church", "get_version", "import_church_photo", "ping", "search_churches", "update_church_draft"];
 
@@ -88,6 +90,7 @@ test("marketplace plugin works from an isolated cache copy", async () => {
 	const client = new Client({ name: "kerkrader-plugin-test", version: "1.0.0" });
 	try {
 		await cp(pluginRoot, installedRoot, { recursive: true });
+		assert.ok((await readFile(join(installedRoot, "mcp-credentials.ps1"), "utf8")).includes("DataProtectionScope"));
 		const transport = new StdioClientTransport({
 			command: server.command,
 			args: server.args.map(argument => argument.replaceAll("${PLUGIN_ROOT}", installedRoot)),
@@ -106,15 +109,41 @@ test("marketplace plugin works from an isolated cache copy", async () => {
 });
 
 const token = "kri_test_service.sample_secret_for_redaction";
+
+test("credential store abstraction binds saved origins and never falls back on load failure", () => {
+	const stored = (data) => ({ exists: () => true, load: () => data });
+	for (const [mode, origin] of [["local", "http://127.0.0.1:4123"], ["production", "https://example.org"]]) {
+		assert.deepEqual(loadConfiguration({}, stored({ mode, origin, token })), { origin, token });
+	}
+	for (const data of [
+		null, {}, { mode: "local", origin: "http://localhost:3000", token },
+		{ mode: "local", origin: "http://example.org", token },
+		{ mode: "production", origin: "http://example.org", token },
+		{ mode: "production", origin: "https://example.org/path", token },
+		{ mode: "production", origin: "https://example.org", token: "invalid" },
+	]) {
+		assert.throws(() => loadConfiguration({}, stored(data)), /could not be loaded/);
+	}
+	const failure = { exists: () => true, load: () => { throw new Error(token); } };
+	assert.throws(() => loadConfiguration({}, failure), error => /could not be loaded/.test(error.message) && !error.message.includes(token));
+	for (const env of [
+		{ KERKRADER_RESEARCH_MODE: "production" },
+		{ KERKRADER_RESEARCH_ORIGIN: "https://example.org" },
+		{ KERKRADER_RESEARCH_TOKEN: token },
+		{ KERKRADER_RESEARCH_CREDENTIAL_SOURCE: "environment", KERKRADER_RESEARCH_TOKEN: token },
+	]) assert.throws(() => loadConfiguration(env, failure));
+	assert.throws(() => loadConfiguration({}, { exists: () => false, load: () => { throw new Error("must not load"); } }), /mcp:setup/);
+});
+
 const source = { id: "source-1", kind: "other", url: "http://example.org/source", title: null, attribution: null, license: null, retrievedAt: "2026-01-01T00:00:00.000Z" };
 const metadata = { verificationStatus: "unverified", osm: null, wikidataQid: { value: "Q123", verificationStatus: "verified", provenance: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: "kept" }] }, rijksmonumentId: null, sources: [source], retrievedAt: null, verifiedAt: null, fieldProvenance: { name: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: null }] } };
 const record = { id: "church-1", name: "Church", place: "Kerkrade", country: "Nederland", address: "", coordinates: { lat: 50.8, lng: 6.1 }, clue: "clue", historicalDescription: "history", difficulty: null, tags: [], status: "draft", version: 3, research: metadata };
 const key = "idempotency_key_123";
 const photoArgs = { id: record.id, version: 3, idempotencyKey: key, sourcePageUrl: "https://commons.wikimedia.org/wiki/File:Church.jpg", imageUrl: "https://upload.wikimedia.org/wikipedia/commons/a/aa/Church.jpg", author: "Author", credit: "Credit", licenseId: "CC BY 4.0", licenseUrl: "https://creativecommons.org/licenses/by/4.0/", description: "Church exterior" };
 
-async function withMock(fn, extraEnv = {}) {
+async function withMock(fn, extraEnv = {}, options = {}) {
 	const requests = [];
-	let handler = (_request, response) => response.end(JSON.stringify(record));
+	let handler = (request, response) => response.end(JSON.stringify(request.url.includes("?") ? { items: [record], nextCursor: null } : record));
 	const backend = createServer(async (request, response) => {
 		const chunks = [];
 		for await (const chunk of request) chunks.push(chunk);
@@ -124,11 +153,13 @@ async function withMock(fn, extraEnv = {}) {
 	});
 	await new Promise((resolve) => backend.listen(0, "127.0.0.1", resolve));
 	const address = backend.address();
+	const origin = `http://127.0.0.1:${address.port}`;
+	await options.beforeConnect?.(origin);
 	const client = new Client({ name: "research-test", version: "1.0.0" });
 	const transport = new StdioClientTransport({
-		command: process.execPath, args: ["--experimental-strip-types", resolve("tools/mcp-server.ts")],
+		command: process.execPath, args: options.script ? [options.script] : ["--experimental-strip-types", resolve("tools/mcp-server.ts")],
 		cwd: process.cwd(), stderr: "pipe",
-		env: { ...process.env, KERKRADER_RESEARCH_MODE: "local", KERKRADER_RESEARCH_ORIGIN: `http://127.0.0.1:${address.port}`, KERKRADER_RESEARCH_TOKEN: token, ...extraEnv },
+		env: { ...process.env, KERKRADER_RESEARCH_CREDENTIAL_SOURCE: "environment", KERKRADER_RESEARCH_MODE: "local", KERKRADER_RESEARCH_ORIGIN: origin, KERKRADER_RESEARCH_TOKEN_ORIGIN: origin, KERKRADER_RESEARCH_TOKEN: token, ...extraEnv },
 	});
 	try {
 		await client.connect(transport);
@@ -243,11 +274,87 @@ test("responses and bounded errors redact tokens and retain useful failure detai
 		const license = await call(client, "import_church_photo", photoArgs);
 		assert.match(JSON.stringify(license), /license evidence/);
 		assert.ok(!JSON.stringify(license).includes(token));
+		handle((_req, res) => res.writeHead(401).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /mcp:setup/);
 		handle((_req, res) => res.writeHead(429, { "retry-after": "15" }).end(JSON.stringify({ message: token })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Retry after 15 seconds/);
 		handle((_req, res) => res.end(JSON.stringify({ data: "x".repeat(300000) })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /size limit/);
 	});
+});
+
+test("environment credentials require explicit selection and a matching origin binding", async () => {
+	for (const extra of [
+		{ KERKRADER_RESEARCH_CREDENTIAL_SOURCE: undefined },
+		{ KERKRADER_RESEARCH_TOKEN_ORIGIN: undefined },
+		{ KERKRADER_RESEARCH_TOKEN_ORIGIN: "http://127.0.0.1:1" },
+		{ KERKRADER_RESEARCH_ORIGIN: "http://127.0.0.1:3000/path" },
+		{ KERKRADER_RESEARCH_ORIGIN: "http://127.0.0.1:3000?" },
+		{ KERKRADER_RESEARCH_ORIGIN: "http://user@127.0.0.1:3000" },
+		{ KERKRADER_RESEARCH_MODE: "production" },
+	]) {
+		await withMock(async ({ client, requests }) => {
+			const result = await call(client, "get_church", { id: record.id });
+			assert.equal(result.isError, true);
+			assert.equal(requests.length, 0);
+			assert.ok(!JSON.stringify(result).includes(token));
+		}, extra);
+	}
+});
+
+test("Windows protected setup and isolated plugin enforce credential binding and fail closed", { skip: process.platform !== "win32" }, async () => {
+	const root = await mkdtemp(resolve(".mcp-credential-test-"));
+	const installed = join(root, "installed plugin");
+	const localData = join(root, "local app data");
+	const helper = join(installed, "mcp-credentials.ps1");
+	const store = join(localData, "Kerkrader", "mcp-credential.dat");
+	const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+	const env = { ...process.env, LOCALAPPDATA: localData };
+	const run = (action, args = []) => spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper, "-Action", action, ...args], { env, encoding: "utf8", timeout: 10000 });
+	const setup = async (origin, success = true) => {
+		const command = `function Read-Host { param($Prompt, [switch]$AsSecureString) ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force }; & ${quote(helper)} -Action Setup -Mode local -Origin ${quote(origin)}`;
+		const child = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], { env, timeout: 12000 });
+		let output = "";
+		child.stdout.on("data", chunk => { output += chunk; });
+		child.stderr.on("data", chunk => { output += chunk; });
+		child.stdin.end(`${token}\n`);
+		const status = await new Promise((resolve, reject) => {
+			child.on("error", reject);
+			child.on("close", resolve);
+		});
+		assert.equal(status === 0, success, output);
+		assert.ok(!output.includes(token));
+	};
+	try {
+		await cp(resolve("plugins/kerkrader-local"), installed, { recursive: true });
+		await mkdir(localData);
+		assert.match(run("Status").stdout, /not configured/);
+		const storedEnv = { LOCALAPPDATA: localData, KERKRADER_RESEARCH_CREDENTIAL_SOURCE: undefined, KERKRADER_RESEARCH_MODE: undefined, KERKRADER_RESEARCH_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN: undefined };
+		await withMock(async ({ client, requests, handle }) => {
+			handle((_req, res) => res.end(JSON.stringify(record)));
+			assert.equal((await call(client, "get_church", { id: record.id })).isError, undefined);
+			assert.equal(requests.at(-1).authorization, ["Bearer", token].join(" "));
+			assert.ok(!(await readFile(store, "utf8")).includes(token));
+			assert.match(run("Status").stdout, /^Credential configured\.\s*$/);
+		}, storedEnv, { script: join(installed, "server.cjs"), beforeConnect: async (origin) => setup(origin) });
+		const original = await readFile(store);
+		await setup("http://127.0.0.1:1", false);
+		assert.deepEqual(await readFile(store), original);
+		await withMock(async ({ client, requests }) => {
+			assert.equal((await call(client, "get_church", { id: record.id })).isError, true);
+			assert.equal(requests.length, 0);
+		}, { LOCALAPPDATA: localData });
+		await writeFile(store, "corrupted");
+		assert.notEqual(run("Status").status, 0);
+		await withMock(async ({ client, requests }) => {
+			assert.equal((await call(client, "get_church", { id: record.id })).isError, true);
+			assert.equal(requests.length, 0);
+		}, storedEnv, { script: join(installed, "server.cjs") });
+		assert.equal(run("Remove").status, 0);
+		assert.match(run("Status").stdout, /not configured/);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });
 
 test("a stalled write response times out without an automatic retry", { timeout: 15000 }, async () => {

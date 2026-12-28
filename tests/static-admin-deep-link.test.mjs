@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { chromium } from "playwright";
 
-test("generated editor shell hydrates at new and existing church deep links", async (t) => {
+test("generated admin shells hydrate at church and integration deep links", async (t) => {
 	const root = resolve(".output/static/public");
 	const source = await readFile("infra/cloudfront-pretty-urls.js", "utf8");
 	const rewrite = runInNewContext(`${source}\nhandler`);
@@ -52,13 +52,20 @@ test("generated editor shell hydrates at new and existing church deep links", as
 				id: "church-123", name: "Testkerk", place: "Test", country: "Nederland",
 				coordinates: { lat: 52, lng: 5 }, tags: [], photos: [], status: "draft", version: 1,
 			} });
+		} else if (path === "/api/admin/integrations/research/tokens") {
+			await route.fulfill({ json: { items: [], nextCursor: null } });
 		} else {
 			await route.fulfill({ status: 404 });
 		}
 	});
 	await page.route("https://server.arcgisonline.com/**", (route) => route.abort());
 	const base = `http://127.0.0.1:${server.address().port}`;
-	for (const [path, heading] of [["/admin/kerken/nieuw", "Nieuwe kerk"], ["/admin/kerken/church-123?version=1", "Kerk bewerken"]]) {
+	for (const [path, heading] of [
+		["/admin/kerken/nieuw", "Nieuwe kerk"],
+		["/admin/kerken/church-123?version=1", "Kerk bewerken"],
+		["/admin/integraties", "Onderzoeksintegraties"],
+		["/admin/integraties/", "Onderzoeksintegraties"],
+	]) {
 		const response = await page.goto(base + path);
 		assert.equal(response.status(), 200);
 		try {
@@ -72,6 +79,9 @@ test("generated editor shell hydrates at new and existing church deep links", as
 		}
 		await page.reload();
 		await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+		if (path.startsWith("/admin/integraties")) {
+			await page.getByText("Er zijn nog geen onderzoekstokens aangemaakt.").waitFor();
+		}
 	}
 	assert.deepEqual(errors, []);
 });
