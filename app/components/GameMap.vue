@@ -257,8 +257,8 @@ function disableCustomGlyphs(): void {
 	mapNotice.value = "Kaartnamen zijn niet beschikbaar; de kaart blijft zonder tekstlabels werken.";
 }
 
-function frameCustomReveal(): void {
-	if (framedReveal || !customMap || !props.reveal || !props.result || !props.guess) return;
+function frameCustomReveal(resize = false): void {
+	if ((!resize && framedReveal) || !customMap || !props.reveal || !props.result || !props.guess) return;
 	framedReveal = true;
 	const first = revealLine.value[0];
 	const second = revealLine.value[1];
@@ -267,11 +267,20 @@ function frameCustomReveal(): void {
 		[[Math.min(first[1], second[1]), Math.min(first[0], second[0])],
 			[Math.max(first[1], second[1]), Math.max(first[0], second[0])]],
 		{
-			padding,
+			padding: { top: 60, right: padding, bottom: padding, left: padding },
 			maxZoom: 14,
-			duration: props.animateReveal && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 800 : 0,
+			duration: !resize && props.animateReveal && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 800 : 0,
 		},
 	);
+}
+
+function keepRevealVisible(): void {
+	if (!customMap || !mapCanvas.value || !framedReveal || !props.reveal || !props.result || !props.guess) return;
+	const { clientWidth: width, clientHeight: height } = mapCanvas.value;
+	const points = [props.guess, props.result.correctCoordinates].map(({ lat, lng }) => customMap!.project([lng, lat]));
+	if (points.some(({ x, y }) => x < 19 || x > width - 19 || y < 50 || y > height)) {
+		frameCustomReveal(true);
+	}
 }
 
 function showMapError(message: string): void {
@@ -372,6 +381,7 @@ onMounted(() => {
 	if (typeof ResizeObserver !== "undefined") {
 		resizeObserver = new ResizeObserver(() => {
 			customMap?.resize();
+			keepRevealVisible();
 		});
 		resizeObserver.observe(mapCanvas.value);
 	}
