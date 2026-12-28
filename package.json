@@ -7,6 +7,7 @@
 		"build:lambda": "node scripts/build-deployment.mjs lambda",
 		"generate:static": "node scripts/build-deployment.mjs static",
 		"dev": "node --env-file-if-exists=.env.example --env-file-if-exists=.env node_modules/nuxt/bin/nuxt.mjs dev",
+		"serve:cartography": "node tools/cartography/serve.mjs --archive data/cartography/netherlands.pmtiles",
 		"generate": "nuxt generate",
 		"lint": "eslint .",
 		"mcp:build": "esbuild tools/mcp-server.ts --bundle --platform=node --format=cjs --target=node22 --minify --legal-comments=eof \"--banner:js=/* eslint-disable */\" --outfile=plugins/kerkrader-local/server.cjs",
