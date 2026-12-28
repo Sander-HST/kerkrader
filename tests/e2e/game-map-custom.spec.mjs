@@ -297,6 +297,7 @@ for (const viewport of [{ width: 360, height: 800 }, { width: 800, height: 360 }
 		await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
 		const rounds = viewport.width === 360 ? 5 : 1;
 		for (let round = 1; round <= rounds; round++) {
+			await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
 			if (round > 1) await canvas.click({ position: { x: 100, y: 100 } });
 			await page.getByRole("button", { name: "Bevestig je gok" }).click();
 			await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
