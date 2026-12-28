@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { build } from "esbuild";
 import {
 	buildManagedChurch,
 	findChurchDuplicateFlags,
 	hasPrimaryChurchPhoto,
 	parseChurchInput,
+	toChurchAdminDetailView,
 	toChurchAdminView,
 } from "../server/utils/church-management.ts";
 import { processChurchPhoto } from "../server/utils/church-photo-processing.ts";
@@ -108,6 +110,82 @@ test("legacy seed churches keep their IDs and project as available compatibility
 	assert.equal(view.research.verificationStatus, "unverified");
 	assert.equal(view.research.osm, null);
 	assert.equal(view.research.sources.length, 0);
+});
+
+test("admin church detail remains available when only its duplicate scan fails", async () => {
+	const church = buildManagedChurch(parseChurchInput({ ...draft, research: researchedChurch() }));
+	const failedScan = await toChurchAdminDetailView(church, async () => {
+		throw new Error("scan unavailable");
+	});
+	assert.deepEqual(failedScan, toChurchAdminView(church, [], "unavailable"));
+	assert.equal(failedScan.research.wikidataQid.value, "Q123");
+
+	const duplicate = { ...church, id: "another-church" };
+	const successfulScan = await toChurchAdminDetailView(church, async () => [church, duplicate]);
+	assert.equal(successfulScan.duplicateScanStatus, "available");
+	assert.ok(successfulScan.duplicateFlags.some((flag) =>
+		flag.kind === "exact-wikidata" && flag.churchIds.includes("another-church")));
+});
+
+test("admin detail handler returns the church when its duplicate scan fails", async () => {
+	const result = await build({
+		entryPoints: ["server/api/admin/churches/[id].get.ts"],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		write: false,
+		plugins: [{
+			name: "church-detail-test-dependencies",
+			setup(builder) {
+				builder.onResolve({ filter: /^\.\.\/\.\.\/\.\.\/(repositories\/churches|utils\/church-management|utils\/admin-auth)$/ }, (args) => ({
+					path: args.path,
+					namespace: "church-detail-test",
+				}));
+				builder.onLoad({ filter: /.*/, namespace: "church-detail-test" }, (args) => ({
+					contents: args.path.endsWith("repositories/churches")
+						? "export const getChurchById = (...args) => globalThis.churchDetailTest.getChurchById(...args); export const listChurches = (...args) => globalThis.churchDetailTest.listChurches(...args);"
+						: args.path.endsWith("utils/admin-auth")
+							? "export const requireAdmin = (...args) => globalThis.churchDetailTest.requireAdmin(...args);"
+							: "export const toChurchAdminDetailView = (...args) => globalThis.churchDetailTest.toChurchAdminDetailView(...args);",
+					loader: "js",
+				}));
+			},
+		}],
+	});
+	const church = buildManagedChurch(parseChurchInput({ ...draft, research: researchedChurch() }));
+	const previous = {
+		defineEventHandler: globalThis.defineEventHandler,
+		getRouterParam: globalThis.getRouterParam,
+		createError: globalThis.createError,
+		churchDetailTest: globalThis.churchDetailTest,
+	};
+	try {
+		globalThis.defineEventHandler = (handler) => handler;
+		globalThis.getRouterParam = (event) => event.id;
+		globalThis.createError = (details) => Object.assign(new Error(details.statusMessage), details);
+		globalThis.churchDetailTest = {
+			requireAdmin: async () => {},
+			getChurchById: async () => church,
+			listChurches: async () => { throw new Error("scan failed"); },
+			toChurchAdminDetailView,
+		};
+		const moduleUrl = `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString("base64")}`;
+		const { default: handler } = await import(moduleUrl);
+		const response = await handler({ id: church.id });
+		assert.equal(response.id, church.id);
+		assert.equal(response.research.wikidataQid.value, "Q123");
+		assert.equal(response.duplicateScanStatus, "unavailable");
+		assert.deepEqual(response.duplicateFlags, []);
+		globalThis.churchDetailTest.getChurchById = async () => undefined;
+		await assert.rejects(handler({ id: church.id }), { statusCode: 404 });
+		globalThis.churchDetailTest.getChurchById = async () => { throw new Error("read failed"); };
+		await assert.rejects(handler({ id: church.id }), /read failed/);
+	} finally {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	}
 });
 
 test("duplicate detection reports exact normalized IDs, nearby records and name collisions without merging", () => {

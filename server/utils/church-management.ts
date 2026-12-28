@@ -464,6 +464,19 @@ export function toChurchAdminView(
 	};
 }
 
+export async function toChurchAdminDetailView(
+	church: Church,
+	listCandidates: () => Promise<Church[]>,
+): Promise<ChurchAdminView> {
+	let candidates: Church[];
+	try {
+		candidates = await listCandidates();
+	} catch {
+		return toChurchAdminView(church, [], "unavailable");
+	}
+	return toChurchAdminView(church, findChurchDuplicateFlags(church, candidates));
+}
+
 export function parseChurchInput(value: unknown, existing?: Church): ChurchInput {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw createError({ statusCode: 400, statusMessage: "Church data is required." });

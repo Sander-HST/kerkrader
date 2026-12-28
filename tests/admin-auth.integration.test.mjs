@@ -347,7 +347,18 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 			}]);
 			const page = await context.newPage();
 			await page.route("https://server.arcgisonline.com/**", (route) => route.abort());
+			const detailPattern = `**/api/admin/churches/${browserChurchId}`;
+			await page.route(detailPattern, async (route) => {
+				const response = await route.fetch();
+				const body = await response.json();
+				await route.fulfill({ response, json: { ...body, duplicateFlags: [], duplicateScanStatus: "unavailable" } });
+			}, { times: 1 });
 			await page.goto(`${baseURL}/admin/kerken/${browserChurchId}`);
+			await page.getByLabel("Naam", { exact: true }).waitFor();
+			const unavailableWarning = page.getByRole("alert").filter({ hasText: "Controle op duplicaten kon niet worden uitgevoerd." });
+			await unavailableWarning.waitFor();
+			assert.doesNotMatch(await unavailableWarning.innerText(), /opgeslagen/i);
+			await page.reload();
 			await page.getByLabel("Naam", { exact: true }).waitFor();
 
 			const osmType = page.getByLabel("OSM elementtype");

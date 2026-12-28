@@ -103,7 +103,7 @@
 				</div>
 				<p v-if="form.duplicateScanStatus === 'unavailable'" class="duplicate-warnings" role="alert">
 					<strong>Controle op duplicaten kon niet worden uitgevoerd.</strong>
-					De gegevens zijn opgeslagen. Vernieuw later en controleer de lijst handmatig; er is niets samengevoegd.
+					Vernieuw later en controleer de lijst handmatig; er is niets samengevoegd.
 				</p>
 				<div class="research-grid">
 					<label>
