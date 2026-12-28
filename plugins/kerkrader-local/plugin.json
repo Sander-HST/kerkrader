@@ -2,14 +2,14 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kerkrader-local",
   "version": "0.1.0",
-  "description": "A local-only MCP proof of concept for Kerkrader.",
+  "description": "Local stdio tools for the Kerkrader research API.",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,
       "interface": {
         "displayName": "Kerkrader local",
-        "shortDescription": "Local MCP proof of concept",
-        "longDescription": "Verify two local, read-only MCP tools without connecting to Kerkrader services.",
+        "shortDescription": "Kerkrader research tools",
+        "longDescription": "Connect locally to the scoped Kerkrader research API for church research and draft management.",
         "developerName": "Kerkrader"
       }
     }

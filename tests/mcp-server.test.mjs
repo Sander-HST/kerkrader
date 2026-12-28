@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { builtinModules } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
@@ -9,7 +9,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { build } from "esbuild";
 
-test("stdio server exposes and answers only ping and get_version", async () => {
+const names = ["add_church_source", "create_church_draft", "get_church", "get_version", "import_church_photo", "ping", "search_churches", "update_church_draft"];
+
+test("stdio server exposes the narrow tool set and answers ping and get_version", async () => {
 	const client = new Client({ name: "kerkrader-mcp-test", version: "1.0.0" });
 	const transport = new StdioClientTransport({
 		command: process.execPath,
@@ -24,7 +26,7 @@ test("stdio server exposes and answers only ping and get_version", async () => {
 		const { tools } = await client.listTools();
 		assert.deepEqual(
 			tools.map(({ name }) => name).sort(),
-			["get_version", "ping"],
+			names,
 		);
 
 		const ping = await client.callTool({ name: "ping" });
@@ -81,7 +83,7 @@ test("marketplace plugin works from an isolated cache copy", async () => {
 		}
 	}
 
-	const cache = await mkdtemp(join(tmpdir(), "kerkrader plugin cache "));
+	const cache = await mkdtemp(join(root, ".mcp-plugin-test-"));
 	const installedRoot = join(cache, "installed plugin");
 	const client = new Client({ name: "kerkrader-plugin-test", version: "1.0.0" });
 	try {
@@ -94,11 +96,173 @@ test("marketplace plugin works from an isolated cache copy", async () => {
 		});
 		await client.connect(transport);
 		const { tools } = await client.listTools();
-		assert.deepEqual(tools.map(({ name }) => name).sort(), ["get_version", "ping"]);
+		assert.deepEqual(tools.map(({ name }) => name).sort(), names);
 		assert.deepEqual((await client.callTool({ name: "ping" })).structuredContent, { status: "ok" });
 		assert.deepEqual((await client.callTool({ name: "get_version" })).structuredContent, { version: "0.1.0" });
 	} finally {
 		await client.close();
 		await rm(cache, { recursive: true, force: true });
 	}
+});
+
+const token = "kri_test_service.sample_secret_for_redaction";
+const source = { id: "source-1", kind: "other", url: "http://example.org/source", title: null, attribution: null, license: null, retrievedAt: "2026-01-01T00:00:00.000Z" };
+const metadata = { verificationStatus: "unverified", osm: null, wikidataQid: { value: "Q123", verificationStatus: "verified", provenance: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: "kept" }] }, rijksmonumentId: null, sources: [source], retrievedAt: null, verifiedAt: null, fieldProvenance: { name: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: null }] } };
+const record = { id: "church-1", name: "Church", place: "Kerkrade", country: "Nederland", address: "", coordinates: { lat: 50.8, lng: 6.1 }, clue: "clue", historicalDescription: "history", difficulty: null, tags: [], status: "draft", version: 3, research: metadata };
+const key = "idempotency_key_123";
+const photoArgs = { id: record.id, version: 3, idempotencyKey: key, sourcePageUrl: "https://commons.wikimedia.org/wiki/File:Church.jpg", imageUrl: "https://upload.wikimedia.org/wikipedia/commons/a/aa/Church.jpg", author: "Author", credit: "Credit", licenseId: "CC BY 4.0", licenseUrl: "https://creativecommons.org/licenses/by/4.0/", description: "Church exterior" };
+
+async function withMock(fn, extraEnv = {}) {
+	const requests = [];
+	let handler = (_request, response) => response.end(JSON.stringify(record));
+	const backend = createServer(async (request, response) => {
+		const chunks = [];
+		for await (const chunk of request) chunks.push(chunk);
+		requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body: Buffer.concat(chunks).toString() });
+		response.setHeader("content-type", "application/json");
+		handler(request, response);
+	});
+	await new Promise((resolve) => backend.listen(0, "127.0.0.1", resolve));
+	const address = backend.address();
+	const client = new Client({ name: "research-test", version: "1.0.0" });
+	const transport = new StdioClientTransport({
+		command: process.execPath, args: ["--experimental-strip-types", resolve("tools/mcp-server.ts")],
+		cwd: process.cwd(), stderr: "pipe",
+		env: { ...process.env, KERKRADER_RESEARCH_MODE: "local", KERKRADER_RESEARCH_ORIGIN: `http://127.0.0.1:${address.port}`, KERKRADER_RESEARCH_TOKEN: token, ...extraEnv },
+	});
+	try {
+		await client.connect(transport);
+		await fn({ client, requests, handle: (callback) => { handler = callback; } });
+	} finally {
+		await client.close();
+		backend.closeAllConnections();
+		await new Promise((resolve) => backend.close(resolve));
+	}
+}
+const call = (client, name, args) => client.callTool({ name, arguments: args });
+
+test("research schemas expose only narrow operations and reject unexpected input", async () => {
+	await withMock(async ({ client, requests }) => {
+		const { tools } = await client.listTools();
+		for (const tool of tools.filter(({ name }) => !["ping", "get_version"].includes(name))) {
+			assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+			assert.ok(tool.outputSchema?.properties?.data, tool.name);
+			assert.match(tool.description, /Untrusted/);
+		}
+		assert.equal((await call(client, "get_church", { id: "../admin" })).isError, true);
+		assert.equal((await call(client, "update_church_draft", { id: "church-1", version: 1, idempotencyKey: key, fields: { status: "available" } })).isError, true);
+		assert.equal((await call(client, "create_church_draft", { ...record, idempotencyKey: key })).isError, true);
+		assert.equal((await call(client, "get_church", { id: "church-1", [token]: "value" })).isError, true);
+		const invalid = await call(client, "get_church", { id: "church-1", [token]: "value" });
+		assert.ok(!JSON.stringify(invalid).includes(token));
+		assert.equal(requests.length, 0);
+	});
+});
+
+test("research tools use only scoped API, preserve metadata, duplicate flags, and minimize photos", async () => {
+	await withMock(async ({ client, requests, handle }) => {
+		let sourceWritten = false;
+		handle((req, res) => {
+			if (req.url.startsWith("/api/integrations/research/churches?") ) return res.end(JSON.stringify({ items: [record], nextCursor: "next" }));
+			if (req.url.endsWith("/photos")) return res.end(JSON.stringify({ church: { ...record, version: 4, mediaKey: "media/churches/secret" }, photo: { id: "photo-1", reviewStatus: "pending", originalKey: "media/churches/secret/original.webp", thumbnailKey: "media/churches/secret/thumbnail.webp", source: token } }));
+			if (req.method === "GET" && sourceWritten) return res.end(JSON.stringify({ ...record, version: 4 }));
+			if (req.method === "PUT") sourceWritten = true;
+			res.end(JSON.stringify({ ...record, duplicateFlags: [{ kind: "name", churchIds: ["candidate-1"] }] }));
+		});
+		const search = await call(client, "search_churches", { search: "kerk", limit: 3, cursor: "cursor" });
+		assert.equal(search.structuredContent.data.nextCursor, "next");
+		assert.equal(search.structuredContent.data.items[0].research.sources[0].url, source.url);
+		const get = await call(client, "get_church", { id: record.id });
+		assert.deepEqual(get.structuredContent.data.research, metadata);
+		const created = await call(client, "create_church_draft", { name: record.name, place: record.place, country: record.country, coordinates: record.coordinates, clue: record.clue, historicalDescription: record.historicalDescription, idempotencyKey: key });
+		assert.deepEqual(created.structuredContent.data.duplicateFlags, [{ kind: "name", churchIds: ["candidate-1"] }]);
+		await call(client, "update_church_draft", { id: record.id, version: 3, idempotencyKey: key, fields: { name: "Updated" } });
+		const newSource = { ...source, id: "source-2", url: "https://example.org/2" };
+		const args = { id: record.id, version: 3, idempotencyKey: key, research: metadata, source: newSource };
+		const tampered = await call(client, "add_church_source", { ...args, research: { ...metadata, sources: [] } });
+		assert.equal(tampered.isError, true);
+		assert.match(JSON.stringify(tampered), /snapshot differs/);
+		assert.equal(requests.filter((request) => request.method === "PUT").length, 0);
+		await call(client, "add_church_source", args);
+		await call(client, "add_church_source", args);
+		const writes = requests.filter((request) => request.method === "PUT");
+		assert.equal(writes.length, 2);
+		assert.equal(writes[0].body, writes[1].body);
+		assert.deepEqual(JSON.parse(writes[0].body), { version: 3, idempotencyKey: key, research: { ...metadata, sources: [source, newSource] } });
+		const photo = await call(client, "import_church_photo", photoArgs);
+		assert.deepEqual(photo.structuredContent.data, { church: { id: record.id, version: 4 }, photo: { id: "photo-1", reviewStatus: "pending" } });
+		assert.ok(!JSON.stringify(photo).includes("media/churches/"));
+		for (const request of requests) {
+			assert.ok(request.url.startsWith("/api/integrations/research/churches"));
+			assert.equal(request.authorization, ["Bearer", token].join(" "));
+			assert.ok(!request.url.includes(token));
+		}
+	});
+});
+
+test("reads retry transient errors; writes, redirects and unsafe configuration fail closed", async () => {
+	await withMock(async ({ client, requests, handle }) => {
+		let count = 0;
+		handle((_req, res) => { count++; if (count === 1) res.writeHead(503).end("{}"); else res.end(JSON.stringify(record)); });
+		assert.equal((await call(client, "get_church", { id: record.id })).isError, undefined);
+		assert.equal(count, 2);
+		count = 0;
+		handle((_req, res) => { count++; res.writeHead(503).end("{}"); });
+		const failedWrite = await call(client, "update_church_draft", { id: record.id, version: 3, idempotencyKey: key, fields: { name: "Updated" } });
+		assert.equal(failedWrite.isError, true);
+		assert.match(JSON.stringify(failedWrite), /reconcile first.*same idempotencyKey/);
+		assert.equal(count, 1);
+		count = 0;
+		handle((_req, res) => { count++; res.writeHead(302, { location: "/api/admin" }).end(); });
+		const redirected = await call(client, "get_church", { id: record.id });
+		assert.match(JSON.stringify(redirected), /redirects are forbidden/);
+		assert.equal(count, 1);
+		assert.ok(!requests.some(({ url }) => url === "/api/admin"));
+	});
+	await withMock(async ({ client, requests }) => {
+		assert.equal((await call(client, "get_church", { id: record.id })).isError, true);
+		assert.equal(requests.length, 0);
+	}, { KERKRADER_RESEARCH_MODE: "production" });
+	await withMock(async ({ client, requests }) => {
+		assert.equal((await call(client, "get_church", { id: record.id })).isError, true);
+		assert.equal(requests.length, 0);
+	}, { KERKRADER_RESEARCH_ORIGIN: "http://example.org" });
+});
+
+test("responses and bounded errors redact tokens and retain useful failure details", async () => {
+	await withMock(async ({ client, handle }) => {
+		handle((_req, res) => res.end(JSON.stringify({ ...record, name: `untrusted ${token}`, [token]: token })));
+		const result = await call(client, "get_church", { id: record.id });
+		assert.ok(!JSON.stringify(result).includes(token));
+		assert.match(JSON.stringify(result), /REDACTED/);
+		handle((req, res) => req.method === "GET" ? res.end(JSON.stringify(record)) : res.writeHead(409).end(JSON.stringify({ message: token, data: { duplicateFlags: [{ kind: "exact-wikidata", normalizedId: "Q123", churchIds: ["candidate-1"] }], [token]: token } })));
+		const duplicate = await call(client, "add_church_source", { id: record.id, version: 3, idempotencyKey: key, research: metadata, source: { ...source, id: "source-2" } });
+		assert.match(JSON.stringify(duplicate), /candidate-1/);
+		assert.ok(!JSON.stringify(duplicate).includes(token));
+		handle((_req, res) => res.writeHead(400).end(JSON.stringify({ message: token })));
+		const license = await call(client, "import_church_photo", photoArgs);
+		assert.match(JSON.stringify(license), /license evidence/);
+		assert.ok(!JSON.stringify(license).includes(token));
+		handle((_req, res) => res.writeHead(429, { "retry-after": "15" }).end(JSON.stringify({ message: token })));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Retry after 15 seconds/);
+		handle((_req, res) => res.end(JSON.stringify({ data: "x".repeat(300000) })));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /size limit/);
+	});
+});
+
+test("a stalled write response times out without an automatic retry", { timeout: 15000 }, async () => {
+	await withMock(async ({ client, requests, handle }) => {
+		handle((_req, res) => {
+			res.writeHead(200);
+			res.write('{"id":');
+		});
+		const started = Date.now();
+		const result = await call(client, "update_church_draft", {
+			id: record.id, version: 3, idempotencyKey: key, fields: { name: "Updated" },
+		});
+		assert.equal(result.isError, true);
+		assert.match(JSON.stringify(result), /outcome is unknown/);
+		assert.equal(requests.length, 1);
+		assert.ok(Date.now() - started < 12000);
+	});
 });
