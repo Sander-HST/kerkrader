@@ -1,7 +1,7 @@
 <template>
 	<div class="game-map" :class="{ 'game-map--locked': !allowGuess || reveal }">
 		<div ref="mapCanvas" class="game-map__canvas">
-			<div v-if="renderer === 'custom'" ref="customCanvas" class="game-map__custom" aria-label="Historische kaart van Nederland" />
+			<div v-if="renderer === 'custom'" ref="customCanvas" class="game-map__custom" />
 			<ClientOnly v-else>
 				<LMap
 					:center="mapCenter"
@@ -266,9 +266,10 @@ function syncCustomOverlays(): void {
 			guessMarker = new customMaplibre.Marker({
 				element: createCustomMarker(guessPinUrl, "game-map__guess-pin"),
 				anchor: "bottom",
-			}).addTo(customMap);
+			}).setLngLat(position).addTo(customMap);
+		} else {
+			guessMarker.setLngLat(position);
 		}
-		guessMarker.setLngLat(position);
 	} else {
 		guessMarker?.remove();
 		guessMarker = null;
@@ -282,9 +283,10 @@ function syncCustomOverlays(): void {
 			answerMarker = new customMaplibre.Marker({
 				element: createCustomMarker(answerPinUrl, "game-map__answer-pin"),
 				anchor: "bottom",
-			}).addTo(customMap);
+			}).setLngLat(position).addTo(customMap);
+		} else {
+			answerMarker.setLngLat(position);
 		}
-		answerMarker.setLngLat(position);
 		if (props.guess) {
 			const midpoint: [number, number] = [
 				(props.guess.lng + position[0]) / 2,
@@ -294,9 +296,12 @@ function syncCustomOverlays(): void {
 				const label = document.createElement("div");
 				label.className = "game-map__custom-distance";
 				label.textContent = formatRevealDistance(props.result.distanceKm);
-				distanceMarker = new customMaplibre.Marker({ element: label, anchor: "bottom" }).addTo(customMap);
+				distanceMarker = new customMaplibre.Marker({ element: label, anchor: "bottom" })
+					.setLngLat(midpoint)
+					.addTo(customMap);
+			} else {
+				distanceMarker.setLngLat(midpoint);
 			}
-			distanceMarker.setLngLat(midpoint);
 			const label = distanceMarker.getElement();
 			label.textContent = formatRevealDistance(props.result.distanceKm);
 		} else {
@@ -411,7 +416,6 @@ async function initializeCustomMap(): Promise<void> {
 			minZoom: 4,
 			maxZoom: 19,
 			attributionControl: { compact: false },
-			preserveDrawingBuffer: false,
 		});
 		customMap.addControl(new maplibre.NavigationControl(), "top-right");
 		customMap.on("load", () => {

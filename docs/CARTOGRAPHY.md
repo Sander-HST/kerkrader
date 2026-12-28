@@ -179,9 +179,9 @@ In PowerShell, set `$env:NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` to the same URL be
 
 The atlas uses MapLibre GL JS (BSD-3-Clause), PMTiles (BSD-3-Clause), and OSM data with the attribution below. The style uses no sprite assets. Missing archive, tile, glyph, or WebGL errors are shown in the playground; retry reloads the style on the existing map.
 
-Run the focused checks with `node --experimental-strip-types --test tests/cartography-style.test.mjs` and `npx playwright test tests/e2e/cartography.spec.mjs` (the latter starts a development server and expects the archive URL to be unset).
+Run the cartography fixture, style, manifest, and range-server checks with `npm run test:cartography`. Run the playground browser check with `npx playwright test tests/e2e/cartography.spec.mjs` (it starts a development server and expects the archive URL to be unset).
 
-**Acceptance evidence still required:** the national archive was unavailable in this environment, and the glyph host could not be resolved. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual archive range/network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
+**Acceptance evidence still required:** the national archive was not present in this runner, so the gameplay integration could not be tested against it. The maintainer reports successful national archive validation and local range access. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual game network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
 
 ## Game map integration
 
