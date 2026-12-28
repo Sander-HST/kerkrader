@@ -48,13 +48,13 @@ resource "aws_apigatewayv2_stage" "default" {
   }
 
   route_settings {
-    route_key              = "ANY /"
+    route_key              = aws_apigatewayv2_route.root.route_key
     throttling_burst_limit = var.api_throttling_burst_limit
     throttling_rate_limit  = var.api_throttling_rate_limit
   }
 
   route_settings {
-    route_key              = "ANY /{proxy+}"
+    route_key              = aws_apigatewayv2_route.proxy.route_key
     throttling_burst_limit = var.api_throttling_burst_limit
     throttling_rate_limit  = var.api_throttling_rate_limit
   }

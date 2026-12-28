@@ -63,14 +63,136 @@ Secret values are fetched on admin requests only and cached for up to five minut
 
 On-demand challenge reads/writes, Secrets Manager storage/API calls, optional point-in-time recovery, and increased Lambda memory/duration add recurring cost. Check current regional pricing and the existing account budget alerts; alerts are not spending limits.
 
+## Recover from a partial bootstrap apply
+
+If an initial apply failed after creating some resources, continue from the existing remote state and the unchanged key `kerkrader/production/terraform.tfstate`; do not create another bucket or state key. The failed apply may have left resources partially configured or tainted, and Lambda presence in state does not establish that it is healthy. Before planning, initialize the existing backend as above, then inspect the state and the function:
+
+```powershell
+terraform -chdir=infra state list
+terraform -chdir=infra state show aws_lambda_function.nitro
+aws lambda get-function-configuration --function-name kerkrader-production-nitro --region eu-west-1 --query "{State:State,LastUpdateStatus:LastUpdateStatus,ReservedConcurrentExecutions:ReservedConcurrentExecutions,LastUpdateStatusReason:LastUpdateStatusReason}"
+```
+
+Build the hotfix artifact from the reviewed release commit (`npm ci`, then `npm run build:lambda`) and create a **fresh** plan against the existing remote state. Do not reuse the plan saved by the failed apply:
+
+```powershell
+terraform -chdir=infra plan -input=false -out=hotfix.tfplan
+terraform -chdir=infra show hotfix.tfplan
+```
+
+Keep the plan private. Review every proposed replacement, taint recovery, and deletion, especially changes involving DynamoDB tables or other data-bearing resources. Apply the fresh plan only after maintainer approval. If AWS has a resource that is not represented in state, stop and document reconciliation for an authorized operator; do not delete it, create a duplicate, or edit/import state as part of this hotfix.
+
+The default `lambda_reserved_concurrency = -1` removes the function-specific concurrency ceiling until a quota-compatible reservation is explicitly configured. The account was verified to permit 10 concurrent executions at the time of the bootstrap, but AWS may change account quotas. Existing API Gateway per-route throttling and budget alerts remain in place; neither is a hard spending cap.
+
+## Recover the v0.1.2 deployment-role permission failure (v0.1.3)
+
+This procedure is for the maintainer after reviewing and merging the IAM hotfix PR and creating the immutable `v0.1.3` tag. The coding agent does not create tags or make live AWS changes. Use the existing production state bucket and key; do not bootstrap a new state or reuse a previous plan.
+
+Check out the exact reviewed release commit and confirm the MFA-backed admin CLI profile/account before running Terraform:
+
+```powershell
+git fetch origin --tags
+git switch --detach v0.1.3
+$tagCommit = (git rev-parse "v0.1.3^{commit}").Trim()
+$headCommit = (git rev-parse HEAD).Trim()
+if ($headCommit -ne $tagCommit) { throw "Checkout does not match v0.1.3" }
+
+aws login --profile kerkrader --region eu-west-1
+aws sts get-caller-identity --profile kerkrader
+$env:AWS_PROFILE = "kerkrader"
+```
+
+Confirm the login was completed using the maintainer's MFA-backed admin identity and that the caller identity is the expected production account and authorized admin; do not continue on a mismatched account or identity. Rebuild the Lambda artifact from this exact tag, initialize against the existing remote state, and create a fresh plan:
+
+```powershell
+npm ci
+npm run build:lambda
+$accountId = (aws sts get-caller-identity --query Account --output text).Trim()
+$stateBucket = "kerkrader-terraform-state-$accountId"
+$env:TF_VAR_terraform_state_bucket = $stateBucket
+$env:TF_VAR_github_oidc_provider_arn = "arn:aws:iam::${accountId}:oidc-provider/token.actions.githubusercontent.com"
+$env:TF_VAR_budget_alert_email = Read-Host "Budget notification email"
+
+terraform -chdir=infra init -input=false `
+  "-backend-config=bucket=$stateBucket" `
+  "-backend-config=key=kerkrader/production/terraform.tfstate" `
+  "-backend-config=region=eu-west-1" `
+  "-backend-config=encrypt=true" `
+  "-backend-config=use_lockfile=true"
+terraform -chdir=infra plan -input=false -out=iam-v013.tfplan
+terraform -chdir=infra show -no-color iam-v013.tfplan
+```
+
+Keep the plan private. Review every proposed change against the existing state. Stop if there are unexpected deletions, replacements, or unrelated changes. A local `npm run build:lambda` can produce a different Lambda ZIP/source hash from the deployed artifact, so a Lambda code update may appear alongside the IAM policy update. Verify that difference against the exact tagged source and review it explicitly; do not describe the plan as necessarily IAM-only. After review, use the separately authorized admin profile to apply that fresh plan:
+
+```powershell
+terraform -chdir=infra apply -input=false iam-v013.tfplan
+```
+
+The GitHub deployment role cannot and must not update its own trust or inline policy. Only after the admin apply succeeds should the maintainer dispatch **Deploy production** with branch `release/0.1` and version `v0.1.3`. The workflow will create a fresh plan from the dispatch commit; review that plan and approve the guarded deployment deliberately. Never reuse either this local plan or a stale workflow plan.
+
+### Follow-up: v0.1.3 Lambda refresh denial (v0.1.4)
+
+The maintainer's v0.1.3 deployment reached Terraform refresh but was denied `lambda:GetFunctionCodeSigningConfig` on the Nitro function. The pinned AWS provider 6.75.0 reads the code-signing association even when none is configured ([function flatten/read implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/lambda/function.go#L2220-L2250)). The hotfix grants only this read action on the existing Nitro function ARN; it does not allow modifying code signing or change the runtime role.
+
+After reviewing/merging the hotfix and tagging `v0.1.4`, repeat the separate admin bootstrap procedure above using that exact tag, a fresh plan (e.g. `iam-v014.tfplan`), and the existing remote state. Review the policy/code changes and apply only after approval. Then dispatch **Deploy production** from `release/0.1` with version `v0.1.4`. No new resources are required by this fix. Live permission verification remains an operator step.
+
+## Deployment-role IAM audit and evidence
+
+The release configuration remains pinned to AWS provider `6.75.0` in `infra/.terraform.lock.hcl`. The additional provider-derived actions below are static findings from that pinned source and the AWS Service Authorization Reference, not live-tested permissions. In particular:
+
+| Finding | IAM permission and scope | Evidence |
+| --- | --- | --- |
+| Confirmed in the v0.1.2 refresh failure | `budgets:ListTagsForResource` on the exact monthly budget ARN; `cloudfront:DescribeFunction` on the exact pretty-URLs function ARN; `route53:ListHostedZones` on `*`; `s3:GetAccelerateConfiguration` on the site and media bucket ARNs | Production access-denial evidence in issue #59; AWS [Budgets](https://docs.aws.amazon.com/service-authorization/latest/reference/list_budgets.html), [CloudFront](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cloudfront.html), [Route 53](https://docs.aws.amazon.com/service-authorization/latest/reference/list_route53.html), and [S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html) references |
+| Required by pinned S3 bucket refresh | `s3:GetReplicationConfiguration` and `s3:GetLifecycleConfiguration` on only the two application bucket ARNs (the site lifecycle read was already present) | Provider [`bucket.go` v6.75.0](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/s3/bucket.go#L1017-L1119) reads acceleration, lifecycle, and replication configuration even when those settings are absent |
+| Required by pinned tag helpers | `cloudwatch:ListTagsForResource` on the exact Lambda alarm ARN and `cloudfront:ListTagsForResource` on this deployment's distribution, function, cache policies, origin access controls, and origin request policy | Provider [`metric_alarm.go`](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/cloudwatch/metric_alarm.go#L42-L47), [CloudWatch tag helper](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/cloudwatch/tags_gen.go#L26-L41), and [CloudFront tag helper](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/cloudfront/tags_gen.go#L26-L30) |
+| Required by configured role and function refresh/update paths | `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, and conditional `iam:ListRoleTags` on the two managed roles; `iam:ListInstanceProfilesForRole` on the Lambda execution role's delete path; `lambda:ListTags` and `lambda:ListVersionsByFunction` on the Nitro function; and `lambda:DeleteFunctionConcurrency` on that function when changing reserved concurrency to `-1` | Provider [`role.go`](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/iam/role.go#L321-L343), [tag interceptor](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/provider/sdkv2/tags_interceptor.go#L89-L98), [Lambda tag helper](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/lambda/tags_gen.go#L26-L41), and [Lambda function implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/lambda/function.go#L1106-L1126); the `-1` setting is configured in `infra/variables.tf` |
+
+AWS API names do not always match IAM action names. In the pinned Budgets provider, `DescribeBudget`, `DescribeNotificationsForBudget`, and `DescribeSubscribersForNotification` are authorized by `budgets:ViewBudget`; budget and notification/subscriber create, modify, and delete operations use `budgets:ModifyBudget`. Tag reads and updates use `budgets:ListTagsForResource`, `budgets:TagResource`, and `budgets:UntagResource`. The invalid policy entries `budgets:DescribeBudget` and `budgets:DeleteBudget` were removed. See provider [`budget.go`](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/budgets/budget.go#L507-L598) and the [Budgets authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_budgets.html).
+
+Similarly, S3 bucket-encryption, ownership-control, and public-access-block delete API calls authorize through `s3:PutEncryptionConfiguration`, `s3:PutBucketOwnershipControls`, and `s3:PutBucketPublicAccessBlock`; the invalid `s3:DeleteBucketEncryption`, `s3:DeleteBucketOwnershipControls`, and `s3:DeleteBucketPublicAccessBlock` entries were removed. The correct put permissions are already present. The S3 configuration-read statement contains only the site and media bucket ARNs, not object ARNs or the state bucket. Bucket creation is limited to the exact two application bucket names. CloudFront read/update/delete/tag actions are limited to ARNs derived from this Terraform configuration; the preexisting specific CloudFront creation actions remain in the discovery statement. The broad `cloudfront:List*`, `iam:List*`, and `lambda:List*` grants were replaced by the provider-required specific list actions and resource scopes. None of these changes grants the deployment role permission to write game items, media objects, or its own IAM policy/trust.
+
+The static audit maps the remaining reviewed operations to existing policy statements: Route 53 record changes and change polling; API Gateway resource operations; DynamoDB table, TTL, backup-metadata and tag reads; ACM certificate reads/tags; Lambda code/configuration, tag reads and scoped execution-role operations; CloudWatch log-group/metric-alarm operations; S3 state, lock, private bundle and static-site operations; and CloudFront invalidation. This mapping is not live verification and remains subject to the unresolved API Gateway tag path above. `dynamodb:UpdateContinuousBackups` was not added because the release has no PITR configuration change. `cloudwatch:DescribeAlarms` is scoped to the metric alarm used here; this is not a composite alarm. The workflow's `aws s3 cp`, `sync --delete`, `rm`, and `cloudfront create-invalidation` operations remain limited to the existing state/bundle paths, site bucket, and site distribution.
+
+**Unresolved authorization detail:** API Gateway v2 resource/stage tag helpers call GetTags, TagResource, and UntagResource, which map to `apigateway:GET`, `apigateway:POST`, and `apigateway:DELETE`. The v2 API path is `/v2/tags/{resource-arn}`, while AWS IAM tagging examples describe `/tags/*`; the current release policy's API Gateway resource path is `/apis*`. Static source/reference review did not establish the exact IAM resource ARN needed for that tag path. No speculative `/tags/*` permission was added. If an authorized provider refresh/update reports this denial, confirm the required path with targeted policy simulation and a fresh plan before making the narrowest justified follow-up.
+
+After the separate admin policy apply, an operator can use IAM policy simulation to check representative allows and deny boundaries. For example, with the authorized CLI profile and exact bucket names:
+
+```powershell
+$deployRoleArn = terraform -chdir=infra output -raw github_deployment_role_arn
+$accountId = (aws sts get-caller-identity --query Account --output text).Trim()
+$siteBucket = "kerkrader-production-$accountId-site"
+$mediaBucket = "kerkrader-production-$accountId-media"
+$prettyUrlsFunctionArn = "arn:aws:cloudfront::${accountId}:function/kerkrader-production-pretty-urls"
+
+aws iam simulate-principal-policy --policy-source-arn $deployRoleArn `
+  --action-names s3:GetAccelerateConfiguration `
+  --resource-arns "arn:aws:s3:::$siteBucket" "arn:aws:s3:::$mediaBucket"
+aws iam simulate-principal-policy --policy-source-arn $deployRoleArn `
+  --action-names cloudfront:DescribeFunction --resource-arns $prettyUrlsFunctionArn
+aws iam simulate-principal-policy --policy-source-arn $deployRoleArn `
+  --action-names iam:PutRolePolicy --resource-arns $deployRoleArn
+aws iam simulate-principal-policy --policy-source-arn $deployRoleArn `
+  --action-names s3:PutObject `
+  --resource-arns "arn:aws:s3:::$mediaBucket/media/churches/example.webp" "arn:aws:s3:::unrelated-bucket/example.webp"
+```
+
+Expect the first two checks to be allowed and the latter two denied. This simulation is an operator check only: it was not run by the coding agent, may not model every policy/SCP/resource-policy condition, and does not replace a real provider refresh using the deployment role. A successful static test or simulation is not evidence that production deployment permissions have been validated.
+
 ## Release a version
 
 1. Merge reviewed features to `main`; it runs validation but never deploys.
 2. Create a version line (for example `git switch -c release/1.0` from the reviewed main commit), push it and wait for CI. Hotfixes go through a PR to the release branch, then back to main.
 3. On the tested release commit, create and push an annotated immutable tag, e.g. `git tag -a v1.0.0 -m "Kerkrader v1.0.0"` and `git push origin v1.0.0`. Optionally publish a GitHub Release from that tag for release notes. Do not move/reuse a tag.
-4. Actions → Deploy production → Run workflow. Select **release/1.0** in the branch selector and enter **v1.0.0**. The preflight requires a stable SemVer tag matching the selected branch and exact dispatch commit, then full validation runs again without AWS access. The workflow never triggers from push, tag creation, or release publication. A mismatched or missing tag and `main` are rejected before AWS authorization.
+4. Actions → Deploy production → Run workflow. In the branch selector select the **branch**, not the tag (e.g. **release/1.0**), and enter its already-created tag in the **version** input (e.g. **v1.0.0**). For the `0.1.2` hotfix, after review, green CI, merge and creation of the immutable `v0.1.2` tag, select branch **release/0.1** and enter **v0.1.2** in version. The preflight requires a stable SemVer tag matching the selected branch and exact dispatch commit, then full validation runs again without AWS access. Validation, plan and apply verify their checked-out HEAD against the event commit; an advancing branch cannot silently replace the verified commit. The workflow never triggers from push, tag creation, or release publication. A mismatched or missing tag and `main` are rejected before AWS authorization.
 5. Approve the production jobs deliberately. The plan job builds the exact commit, generates the plan, and stores the plan, Lambda ZIP and frontend together in the private state bucket. Review the plan before allowing apply. The apply job uses that matching bundle, uploads static output, invalidates CloudFront and checks the database health endpoint. Check the actual website and play through all five rounds; a healthy database endpoint alone does not establish working gameplay.
 6. With at least five reviewed, eligible churches and finalized licensed images, smoke-check anonymous daily play and direct admin navigation, sign-in/sign-out, denial of a non-allowlisted identity, photo upload/thumbnail, draft/edit/publish and a publish conflict using explicitly authorized test content. Never expose an answer or credentials in logs. Absence of curated content is different from an inaccessible table. If a deployment fails after the apply, inspect state and start a fresh reviewed run; do not reuse a stale plan. For rollback, make a new patch release on the release branch containing the reviewed reversal; don't force-move existing release tags.
+
+For this `0.1.1` hotfix, forward-port only the API Gateway route dependency, CloudFront header-policy correction, and Lambda concurrency default to `main` for `v0.2.0`. Review the current `main` and coordinate the overlapping CloudFront headers and Lambda configuration with I1 (#41); do not merge the whole release branch if it conflicts. Preserve the newer admin, map, and research requirements and any separate map-origin/publisher boundaries in the forward-port.
+
+For `0.1.2`, separately forward-port the checkout and exact-event-commit checks, regression tests and dispatch clarification to `main`. At main commit `99fc7c231e278fc2d95163c911bc9930bd076321bf5aa6ca12ca267f7cef75d9`, `deploy.yml` has the same three explicit raw-SHA checkouts; `validate.yml` uses implicit checkout. `publish-maps.yml` uses implicit checkout rather than the same raw-SHA pattern; coordinate any independent SHA-256 or event-commit hardening with map publishing, rather than changing its publishing boundaries in this hotfix. Reconcile workflow and documentation changes with I1 (#41, PR #51) and map publishing; do not merge unrelated `main` changes into `release/0.1`.
+
+For `v0.1.3`, forward-port only the reviewed deployment-role IAM delta, its focused policy regression checks, and the concise audit findings to current `main` as a separately reviewable `v0.2.0` follow-up. Re-derive resource ARNs and provider calls from the current `main` state after checking I1 (#41 / PR #51) and map publishing; do not copy this release's full `infra/iam.tf` or merge unrelated main work into `release/0.1`. Preserve the newer admin, map-origin/publisher, and research IAM boundaries, including their separate role/data access and media-object permissions. This is a coordination plan, not a claim that the forward-port or production deployment has occurred.
 
 ## Production data (separate operator action)
 
@@ -84,4 +206,4 @@ Run **Generate and publish Netherlands map** from a protected branch with `publi
 
 ## Verification
 
-Run the repository validation workflow and use `terraform fmt -check -recursive infra`, `terraform -chdir=infra init -backend=false -input=false`, and `terraform -chdir=infra validate` for offline/backend-free configuration checks. The release guard is independently testable with `bash tests/verify-release.test.sh`. Live AWS permissions, DNS, provisioning and gameplay still need verification.
+Run the repository validation workflow and use `terraform fmt -check -recursive infra`, `terraform -chdir=infra init -backend=false -input=false`, and `terraform -chdir=infra validate` for offline/backend-free configuration checks. The release guard and checkout regression tests are independently testable with `bash tests/verify-release.test.sh` (requires Git with SHA-256 repository support and Ruby). Live AWS permissions, DNS, deployment and gameplay still need verification.
