@@ -25,7 +25,7 @@ Read [Architecture](docs/ARCHITECTURE.md) for boundaries and implementation stat
 
 ## Development and validation
 
-Use the exact Node.js and npm versions in `package.json` (`engines`): Node.js 22.24.0 and npm 10.9.9. CI and the Copilot setup use the same Node pin and verify both versions. See [Development](docs/DEVELOPMENT.md) for setup and DynamoDB Local.
+Use the exact Node.js and npm versions in `package.json` (`engines`): Node.js 26.14.0 and npm 12.2.3. CI and the Copilot setup use the same Node pin and verify both versions. See [Development](docs/DEVELOPMENT.md) for setup and DynamoDB Local.
 
 ```powershell
 npm ci
