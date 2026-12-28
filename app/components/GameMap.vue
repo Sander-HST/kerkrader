@@ -403,6 +403,7 @@ const validCoordinates = computed(() => {
 function handlePointerDown(event: PointerEvent): void {
 	if (activePointers.size === 0) pointerMoved = false;
 	activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+	if (activePointers.size > 1) pointerMoved = true;
 }
 
 function handlePointerMove(event: PointerEvent): void {
