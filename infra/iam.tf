@@ -200,7 +200,7 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
-    sid       = "ReadDeploymentRole"
+    sid = "ReadDeploymentRole"
     actions = [
       "iam:GetRole",
       "iam:GetRolePolicy",

@@ -49,6 +49,27 @@ statement_text() {
   ' "$iam"
 }
 
+deployment_policy_text() {
+  awk '
+    /^data "aws_iam_policy_document" "github_deploy" \{/ {
+      in_policy = 1
+      depth = 1
+      text = $0 ORS
+      next
+    }
+    in_policy {
+      text = text $0 ORS
+      opens = gsub(/\{/, "&")
+      closes = gsub(/\}/, "&")
+      depth += opens - closes
+      if (depth == 0) {
+        printf "%s", text
+        exit
+      }
+    }
+  ' "$iam"
+}
+
 assert_statement_contains() {
   local sid="$1"
   local expected="$2"
@@ -56,6 +77,16 @@ assert_statement_contains() {
   statement="$(statement_text "$sid")"
   if [[ -z "$statement" ]] || ! grep -Fq "$expected" <<< "$statement"; then
     echo "Expected '$expected' in IAM statement $sid" >&2
+    exit 1
+  fi
+}
+
+assert_deployment_policy_not_contains() {
+  local unexpected="$1"
+  local policy
+  policy="$(deployment_policy_text)"
+  if [[ -z "$policy" ]] || grep -Fq "$unexpected" <<< "$policy"; then
+    echo "Unexpected '$unexpected' in GitHub deployment policy" >&2
     exit 1
   fi
 }
@@ -155,11 +186,19 @@ assert_statement_not_contains "ReadDeploymentRole" '"iam:PutRolePolicy"'
 assert_statement_not_contains "ReadDeploymentRole" '"iam:DeleteRolePolicy"'
 assert_statement_not_contains "ReadDeploymentRole" '"iam:UpdateAssumeRolePolicy"'
 
+assert_statement_not_contains "ManageGameTables" '"dynamodb:GetItem"'
+assert_statement_not_contains "ManageGameTables" '"dynamodb:PutItem"'
+assert_statement_not_contains "ManageGameTables" '"dynamodb:DeleteItem"'
+assert_statement_not_contains "ManageGameTables" '"dynamodb:Scan"'
 assert_statement_contains "ManageMediaBucketConfiguration" 'resources = [aws_s3_bucket.media.arn]'
 assert_statement_not_contains "ManageMediaBucketConfiguration" '"s3:PutObject"'
 assert_statement_not_contains "ManageMediaBucketConfiguration" '"s3:DeleteObject"'
 assert_statement_contains "ManageSiteBucket" '"s3:PutObject"'
 assert_statement_contains "ManageSiteBucket" '"${aws_s3_bucket.site.arn}/*"'
 assert_statement_not_contains "ManageSiteBucket" 'aws_s3_bucket.media.arn'
+assert_deployment_policy_not_contains '"dynamodb:GetItem"'
+assert_deployment_policy_not_contains '"dynamodb:PutItem"'
+assert_deployment_policy_not_contains '"dynamodb:DeleteItem"'
+assert_deployment_policy_not_contains 'aws_s3_bucket.media.arn}/*'
 
 echo "Infrastructure config regression tests passed."
