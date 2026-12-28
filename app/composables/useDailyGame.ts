@@ -167,6 +167,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			if (!restored || restored.state !== "guessing") saveDraft();
 			await refreshProviderViews();
 			if (!restored && statusCode(error) !== 503) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+			else if (restored && restored.state !== "guessing") notice.value = "Je voortgang is hersteld.";
 			recoveryRequired.value = false;
 		} catch (restoreError) {
 			if (restoreError && typeof restoreError === "object" && "statusCode" in restoreError && restoreError.statusCode === 410) {
@@ -190,7 +191,12 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			await ensureToday();
 			if (!challenge.value || !initialized.value) return;
 			if (session.value) return;
-			session.value = restoreDraft(await provider.startOrResumeGame(challenge.value));
+			const started = await provider.startOrResumeGame(challenge.value);
+			if (gameDate.value !== getAmsterdamDate()) {
+				await ensureToday();
+				return;
+			}
+			session.value = restoreDraft(started);
 			notice.value = sessionExpired ? "Je sessie was verlopen. Je begint een nieuwe uitdaging." : null;
 			sessionExpired = false;
 			await refreshProviderViews();
@@ -202,8 +208,9 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	}
 
 	function selectGuess(coordinates: Coordinates | null): void {
+		if (submitting.value || recoveryRequired.value) return;
 		if (getAmsterdamDate() !== gameDate.value) { void ensureToday(); return; }
-		if (submitting.value || recoveryRequired.value || !session.value || session.value.state !== "guessing") return;
+		if (!session.value || session.value.state !== "guessing") return;
 		if (coordinates && (!Number.isFinite(coordinates.lat) || !Number.isFinite(coordinates.lng) ||
 			coordinates.lat < -90 || coordinates.lat > 90 || coordinates.lng < -180 || coordinates.lng > 180)) return;
 		session.value = {
@@ -220,6 +227,10 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			await ensureToday();
 			if (!initialized.value || gameDate.value !== getAmsterdamDate() || !session.value || session.value.state !== "guessing") return;
 			const submitted = await provider.submitGuess(session.value, coordinates);
+			if (gameDate.value !== getAmsterdamDate()) {
+				await ensureToday();
+				return;
+			}
 			revealResult.value = null;
 			session.value = submitted;
 			saveDraft();
@@ -238,7 +249,12 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 		try {
 			await ensureToday();
 			if (!initialized.value || gameDate.value !== getAmsterdamDate() || !session.value || session.value.state !== "revealing") return;
-			session.value = await provider.advanceToNextRound(session.value);
+			const advanced = await provider.advanceToNextRound(session.value);
+			if (gameDate.value !== getAmsterdamDate()) {
+				await ensureToday();
+				return;
+			}
+			session.value = advanced;
 			saveDraft();
 			notice.value = null;
 			await refreshProviderViews();

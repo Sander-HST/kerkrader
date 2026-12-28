@@ -77,3 +77,22 @@ test("an ambiguous submission remains locked until server progress can be restor
 	await expect(page.locator(".game-progress__tower.is-complete")).toHaveCount(1);
 	expect(guesses).toBe(1);
 });
+
+test("a failed guess preserves its draft and stale drafts are discarded", async ({ page }) => {
+	await page.goto("/raad");
+	await placeGuess(page);
+	await page.route("**/api/game/guess", (route) => route.abort());
+	await page.getByRole("button", { name: "Bevestig je gok" }).click();
+	await expect(page.getByText("Je gok bevestigen is niet gelukt. Probeer het opnieuw.")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	await page.reload();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	await page.evaluate(() => {
+		localStorage.setItem("kerkrader.daily-draft.v2", JSON.stringify({
+			date: "2020-01-01", roundIndex: 0, coordinates: { lat: 52, lng: 5 },
+		}));
+	});
+	await page.reload();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	expect(await page.evaluate(() => localStorage.getItem("kerkrader.daily-draft.v2"))).toBeNull();
+});
