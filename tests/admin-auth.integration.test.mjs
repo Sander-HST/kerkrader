@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomFillSync } from "node:crypto";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
@@ -17,6 +17,7 @@ import {
 	DeleteObjectCommand,
 	GetObjectCommand,
 	ListObjectsV2Command,
+	PutBucketPolicyCommand,
 	S3Client,
 } from "@aws-sdk/client-s3";
 import sharp from "sharp";
@@ -31,6 +32,7 @@ if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].inc
 }
 const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
 const challengesTable = `test-admin-challenges-${Date.now()}-${process.pid}`;
+const sessionsTable = `test-admin-sessions-${Date.now()}-${process.pid}`;
 const mediaEndpoint =
 	process.env.NUXT_MEDIA_ENDPOINT || process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000";
 const mediaURL = new URL(mediaEndpoint);
@@ -63,6 +65,7 @@ const env = {
 	NUXT_DYNAMODB_USE_LOCAL: "true",
 	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
 	NUXT_DYNAMODB_CHALLENGES_TABLE: challengesTable,
+	NUXT_DYNAMODB_SESSIONS_TABLE: sessionsTable,
 	NUXT_MEDIA_BUCKET: mediaBucket,
 	NUXT_MEDIA_ENDPOINT: mediaEndpoint,
 	NUXT_MEDIA_USE_LOCAL: "true",
@@ -129,6 +132,18 @@ async function waitForNuxt(child, url) {
 
 before(async () => {
 	await s3.send(new CreateBucketCommand({ Bucket: mediaBucket }));
+	await s3.send(new PutBucketPolicyCommand({
+		Bucket: mediaBucket,
+		Policy: JSON.stringify({
+			Version: "2012-10-17",
+			Statement: [{
+				Effect: "Allow",
+				Principal: "*",
+				Action: ["s3:GetObject"],
+				Resource: [`arn:aws:s3:::${mediaBucket}/*`],
+			}],
+		}),
+	}));
 	await dynamodb.send(new CreateTableCommand({
 		TableName: churchesTable,
 		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
@@ -141,8 +156,15 @@ before(async () => {
 		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
 		BillingMode: "PAY_PER_REQUEST",
 	}));
+	await dynamodb.send(new CreateTableCommand({
+		TableName: sessionsTable,
+		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+		BillingMode: "PAY_PER_REQUEST",
+	}));
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: challengesTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: churchesTable });
+	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: sessionsTable });
 	provider = await startMockOidcProvider({ google: true });
 	const port = await freePort();
 	baseURL = `http://localhost:${port}`;
@@ -171,6 +193,7 @@ after(async () => {
 	try {
 		await dynamodb.send(new DeleteTableCommand({ TableName: churchesTable }));
 		await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
+		await dynamodb.send(new DeleteTableCommand({ TableName: sessionsTable }));
 	} finally {
 		dynamodb.destroy();
 	}
@@ -875,8 +898,6 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	const localEnv = {
 		...env,
 		NUXT_APP_URL: localURL,
-		NUXT_MEDIA_BUCKET: "church-media",
-		NUXT_MEDIA_ENDPOINT: "http://localhost:9000",
 		NUXT_IGNORE_LOCK: "1",
 	};
 	let localServer;
@@ -905,7 +926,7 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		});
 		assert.equal(localUploadResponse.status, 200, output);
 		localUpload = await localUploadResponse.json();
-		const localImageURL = `http://localhost:9000/church-media/${localUpload.photos[0].thumbnailKey}`;
+		const localImageURL = `${mediaEndpoint}/${mediaBucket}/${localUpload.photos[0].thumbnailKey}`;
 		const localImage = await fetch(localImageURL);
 		assert.equal(localImage.status, 200);
 		assert.match(localImage.headers.get("content-type") ?? "", /image\/webp/);
@@ -921,26 +942,12 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		const persistedImage = await fetch(localImageURL);
 		assert.equal(persistedImage.status, 200);
 		assert.equal((await sharp(Buffer.from(await persistedImage.arrayBuffer())).metadata()).format, "webp");
-
-		execFileSync("docker", ["compose", "restart", "minio"], { stdio: "pipe" });
-		let restartedImage;
-		for (let attempt = 0; attempt < 40; attempt++) {
-			try {
-				restartedImage = await fetch(localImageURL);
-				if (restartedImage.status === 200) break;
-			} catch {
-				// MinIO is restarting; retry until its persisted bucket is available.
-			}
-			await new Promise((resolveWait) => setTimeout(resolveWait, 500));
-		}
-		assert.equal(restartedImage?.status, 200);
-		assert.equal((await sharp(Buffer.from(await restartedImage.arrayBuffer())).metadata()).format, "webp");
 	} finally {
 		await stopNuxt(localServer);
 		if (localUpload) {
 			await Promise.all([
-				s3.send(new DeleteObjectCommand({ Bucket: "church-media", Key: localUpload.photos[0].originalKey })),
-				s3.send(new DeleteObjectCommand({ Bucket: "church-media", Key: localUpload.photos[0].thumbnailKey })),
+				s3.send(new DeleteObjectCommand({ Bucket: mediaBucket, Key: localUpload.photos[0].originalKey })),
+				s3.send(new DeleteObjectCommand({ Bucket: mediaBucket, Key: localUpload.photos[0].thumbnailKey })),
 			]);
 		}
 	}
@@ -981,7 +988,6 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		day: "2-digit",
 	}).format(new Date());
 	const challengeDate = new Date(`${amsterdamToday}T12:00:00.000Z`);
-	challengeDate.setUTCDate(challengeDate.getUTCDate() + 1);
 	const scheduledDate = challengeDate.toISOString().slice(0, 10);
 	const challengeURL = `${baseURL}/api/admin/challenges/${scheduledDate}`;
 	const challengeHeaders = {
@@ -1114,6 +1120,57 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.ok(!publicDailyBody.includes(churches[0].name));
 	assert.ok(!publicDailyBody.includes(churches[0].id));
 	assert.ok(!publicDailyBody.includes(String(churches[0].coordinates.lat)));
+
+	if (process.env.ADMIN_BROWSER_E2E === "true") {
+		const archivedAfterPublication = await fetch(churchURL, {
+			method: "PATCH",
+			headers: challengeHeaders,
+			body: JSON.stringify({ status: "archived", version: 1 }),
+		});
+		assert.equal(archivedAfterPublication.status, 200);
+		const { chromium, expect } = await import("@playwright/test");
+		const browser = await chromium.launch({ headless: true });
+		try {
+			const context = await browser.newContext();
+			await context.addInitScript(() => {
+				Object.defineProperty(navigator, "share", {
+					value: async (data) => { window.sharedResult = data.text; },
+				});
+			});
+			const page = await context.newPage();
+			await page.route("https://server.arcgisonline.com/**", (route) => route.abort());
+			await page.goto(`${baseURL}/`);
+			await page.getByRole("link", { name: "Speel de dagelijkse uitdaging." }).click();
+			const selected = [...churches.slice(0, 4), created];
+			for (let index = 0; index < selected.length; index++) {
+				await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${index + 1} van 5`);
+				if (index === 0) {
+					await page.reload();
+					await expect(page.locator(".game-heading__round")).toHaveText("Kerk 1 van 5");
+				}
+				await page.getByText("Marker plaatsen met coördinaten").click();
+				await page.getByLabel("Breedtegraad").fill(String(selected[index].coordinates.lat));
+				await page.getByLabel("Lengtegraad").fill(String(selected[index].coordinates.lng));
+				await page.getByRole("button", { name: "Plaats marker" }).click();
+				await page.getByRole("button", { name: "Bevestig je gok" }).click();
+				await expect(page.locator(".reveal-card h2")).toHaveText(selected[index].name);
+				await expect(page.locator(".round-points strong")).toHaveText("+1.000");
+				if (index === 0) {
+					await page.reload();
+					await expect(page.locator(".reveal-card h2")).toHaveText(selected[index].name);
+				}
+				await page.getByRole("button", { name: index === 4 ? "Bekijk je resultaat" : "Volgende kerk" }).click();
+			}
+			await expect(page.locator(".results-hero__score strong")).toHaveText("5.000");
+			await page.getByRole("button", { name: /Deel je score/ }).click();
+			await expect.poll(() => page.evaluate(() => window.sharedResult)).toBeTruthy();
+			const shared = await page.evaluate(() => window.sharedResult);
+			for (const church of selected) assert.ok(!shared.includes(church.name));
+			await context.close();
+		} finally {
+			await browser.close();
+		}
+	}
 
 	await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
 	try {

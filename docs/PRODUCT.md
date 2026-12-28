@@ -30,6 +30,8 @@ The public municipality link on the landing page is a lighthearted external link
 
 **Not production-ready:** a small catalog necessarily repeats; seed records use placeholder art; published-challenge usage is schedule metadata, not player analytics; production DynamoDB table provisioning, runtime integration and deployment remain unverified. See [Architecture](ARCHITECTURE.md) and [Roadmap](ROADMAP.md) for the separation between current code and target behavior.
 
+Administrators are responsible for confirming permission, license terms, creator credit, attribution, and accessible descriptions for each photo; recording metadata is not proof of a license.
+
 ## Open product decisions
 
 - Final church dataset size, inclusion/curation criteria, factual review, and geographic coverage.
