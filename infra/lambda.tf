@@ -35,7 +35,6 @@ resource "aws_lambda_function" "nitro" {
 
   depends_on = [
     aws_iam_role_policy.lambda_runtime,
-    aws_iam_role_policy.lambda_media_runtime,
     aws_cloudwatch_log_group.lambda,
   ]
 }

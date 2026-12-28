@@ -77,9 +77,9 @@ variable "dynamodb_research_integrations_table_name" {
 }
 
 variable "dynamodb_media_cleanups_table_name" {
-	description = "Name of the durable church media cleanup work table."
-	type        = string
-	default     = "media-cleanups"
+  description = "Name of the durable church media cleanup work table."
+  type        = string
+  default     = "media-cleanups"
 }
 
 variable "log_retention_days" {

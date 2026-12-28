@@ -1,12 +1,11 @@
 import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
 	DeleteCommand,
-	GetCommand,
+	DynamoDBDocumentClient,
 	ScanCommand,
 	UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { MediaCleanupRecord } from "../utils/media-cleanup";
 import { processMediaCleanupBatch } from "../utils/media-cleanup";
 

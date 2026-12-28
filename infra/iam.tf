@@ -35,13 +35,13 @@ data "aws_iam_policy_document" "lambda_runtime" {
 
   statement {
     sid       = "ManageMediaCleanupRecords"
-    actions   = ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:UpdateItem"]
+    actions   = ["dynamodb:PutItem"]
     resources = [aws_dynamodb_table.media_cleanups.arn]
   }
 
   statement {
-    sid       = "TransactResearchDraftWrites"
-    actions   = ["dynamodb:TransactWriteItems"]
+    sid     = "TransactResearchDraftWrites"
+    actions = ["dynamodb:TransactWriteItems"]
     resources = [
       aws_dynamodb_table.churches.arn,
       aws_dynamodb_table.research_integrations.arn,

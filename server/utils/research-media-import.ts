@@ -22,7 +22,7 @@ import { toResearchChurchView } from "./research-catalog";
 import type { ResearchAuditEvent } from "../repositories/research-integrations";
 
 const MAX_REMOTE_FETCH_BYTES = MAX_CHURCH_PHOTO_UPLOAD_BYTES;
-const MAX_REMOTE_FETCH_MS = 4_000;
+const MAX_REMOTE_FETCH_MS = 3_000;
 const MAX_PARALLEL_REMOTE_FETCHES = 4;
 const ALLOWED_PAGE_HOST = "commons.wikimedia.org";
 const ALLOWED_IMAGE_HOST = "upload.wikimedia.org";
@@ -143,6 +143,8 @@ function boundedHttpsRequest(url: URL, maxBytes: number): Promise<{ bytes: Buffe
 			request = httpsRequest(url, {
 				method: "GET",
 				agent,
+				family: 4,
+				autoSelectFamily: false,
 				headers: {
 					"User-Agent": "KerkraderResearchMediaImport/1.0",
 					"Accept": "image/jpeg,image/png,image/webp,application/json",
@@ -153,7 +155,10 @@ function boundedHttpsRequest(url: URL, maxBytes: number): Promise<{ bytes: Buffe
 				response.on("error", () => {
 					clearTimeout(timer);
 					agent.destroy();
-					reject(createError({ statusCode: 502, statusMessage: "The remote response was interrupted." }));
+					reject(createError({
+						statusCode: tooLarge ? 413 : 502,
+						statusMessage: tooLarge ? "The remote image is too large." : "The remote response was interrupted.",
+					}));
 				});
 				if (status >= 300 && status < 400) {
 					response.resume();
@@ -178,10 +183,12 @@ function boundedHttpsRequest(url: URL, maxBytes: number): Promise<{ bytes: Buffe
 				}
 				const chunks: Buffer[] = [];
 				let size = 0;
+				let tooLarge = false;
 				response.on("data", (chunk: Buffer | string) => {
 					const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 					size += buffer.length;
 					if (size > maxBytes) {
+						tooLarge = true;
 						response.destroy();
 						request?.destroy();
 						return;
@@ -284,7 +291,11 @@ export function verifyCommonsLicenseEvidence(
 function requestText(value: unknown, field: string, maximum: number): string {
 	if (typeof value !== "string") fail(400, `Invalid ${field}.`);
 	const result = value.trim();
-	if (!result || result.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(result)) {
+	const hasControlCharacters = [...result].some((character) => {
+		const code = character.charCodeAt(0);
+		return (code >= 0 && code <= 8) || code === 11 || code === 12 || (code >= 14 && code <= 31);
+	});
+	if (!result || result.length > maximum || hasControlCharacters) {
 		fail(400, `Invalid ${field}.`);
 	}
 	return result;

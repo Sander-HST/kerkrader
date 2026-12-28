@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build as buildWithEsbuild } from "esbuild";
 
 const target = process.argv[2];
 const targets = {
@@ -47,7 +47,7 @@ if (result.error) {
 if (result.status !== 0) {
 	process.exitCode = result.status ?? 1;
 } else if (target === "lambda") {
-	await build({
+	await buildWithEsbuild({
 		entryPoints: ["server/workers/media-cleanup.ts"],
 		bundle: true,
 		platform: "node",
