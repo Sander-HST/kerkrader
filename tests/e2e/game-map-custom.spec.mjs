@@ -70,7 +70,7 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.mouse.move(startX, startY);
 	await page.mouse.wheel(0, -180);
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
-	const mapContainer = map.locator(".game-map__custom");
+	const mapContainer = page.locator(".game-map__custom");
 	const zoomBeforeEmptyDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
 	await canvas.dblclick({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
@@ -79,6 +79,7 @@ test("custom game map plays all rounds over range requests without remounting", 
 
 	const clickA = { x: 240, y: 170 };
 	const clickB = { x: 330, y: 230 };
+	const doubleClickPosition = { x: 420, y: 260 };
 	await canvas.click({ position: clickA });
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
 	const guessPin = map.locator(".game-map__custom-pin");
@@ -91,12 +92,12 @@ test("custom game map plays all rounds over range requests without remounting", 
 	expect(Math.abs(intermediatePin.x + intermediatePin.width / 2 - (bounds.x + clickB.x))).toBeLessThan(3);
 	expect(Math.abs(intermediatePin.y + intermediatePin.height - (bounds.y + clickB.y))).toBeLessThan(3);
 	const zoomBeforeDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
-	await canvas.click({ position: clickB });
+	await canvas.dblclick({ position: doubleClickPosition });
 	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforeDoubleClick);
 	const finalPin = await guessPin.boundingBox();
 	if (!finalPin) throw new Error("Guess pin disappeared after double-click zoom");
-	expect(Math.abs(finalPin.x + finalPin.width / 2 - (bounds.x + clickB.x))).toBeLessThan(3);
-	expect(Math.abs(finalPin.y + finalPin.height - (bounds.y + clickB.y))).toBeLessThan(3);
+	expect(Math.abs(finalPin.x + finalPin.width / 2 - (bounds.x + doubleClickPosition.x))).toBeLessThan(3);
+	expect(Math.abs(finalPin.y + finalPin.height - (bounds.y + doubleClickPosition.y))).toBeLessThan(3);
 
 	for (let round = 1; round <= 5; round++) {
 		await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
