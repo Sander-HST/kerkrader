@@ -231,8 +231,8 @@ onMounted(async () => {
 	await startGame();
 	if (session.value?.state === "completed") void navigateTo("/resultaat");
 });
-watch(() => session.value?.state, (state) => {
-	if (state === "completed" && initialized.value) void navigateTo("/resultaat");
+watch([() => session.value?.state, initialized], ([state, ready]) => {
+	if (state === "completed" && ready) void navigateTo("/resultaat");
 });
 onUnmounted(() => {
 	window.removeEventListener("keydown", handleEnter);

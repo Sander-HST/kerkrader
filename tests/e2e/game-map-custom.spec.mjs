@@ -99,6 +99,11 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.getByRole("button", { name: "Bekijk je resultaat" }).click();
 	await expect(page).toHaveURL(/\/resultaat$/);
 	await expect(page.locator(".result-row")).toHaveCount(5);
+	await page.reload();
+	await expect(page.locator(".result-row")).toHaveCount(5);
+	await page.goto("/raad");
+	await expect(page).toHaveURL(/\/resultaat$/);
+	await expect(page.locator(".result-row")).toHaveCount(5);
 });
 
 test("archive errors show retry while coordinate entry remains usable", async ({ page }) => {
