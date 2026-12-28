@@ -56,6 +56,9 @@ export default defineNuxtConfig({
 		dynamodbResearchIntegrationsTable:
 			process.env.NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE ||
 			"research-integrations",
+		dynamodbMediaCleanupsTable:
+			process.env.NUXT_DYNAMODB_MEDIA_CLEANUPS_TABLE ||
+			"media-cleanups",
 		researchTokenPepper: "",
 		mediaBucket: process.env.NUXT_MEDIA_BUCKET || "",
 		mediaEndpoint: process.env.NUXT_MEDIA_ENDPOINT || "",

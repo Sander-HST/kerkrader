@@ -14,6 +14,7 @@ import {
 import {
 	DeleteCommand,
 	DynamoDBDocumentClient,
+	GetCommand,
 	PutCommand,
 	ScanCommand,
 	UpdateCommand,
@@ -40,6 +41,7 @@ if (dynamodbURL.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].inc
 const churchesTable = `test-admin-churches-${Date.now()}-${process.pid}`;
 const challengesTable = `test-admin-challenges-${Date.now()}-${process.pid}`;
 const researchIntegrationsTable = `test-research-integrations-${Date.now()}-${process.pid}`;
+const mediaCleanupsTable = `test-media-cleanups-${Date.now()}-${process.pid}`;
 const sessionsTable = `test-admin-sessions-${Date.now()}-${process.pid}`;
 const mediaEndpoint =
 	process.env.NUXT_MEDIA_ENDPOINT || process.env.MINIO_ENDPOINT || "http://127.0.0.1:9000";
@@ -74,6 +76,7 @@ const env = {
 	NUXT_DYNAMODB_CHURCHES_TABLE: churchesTable,
 	NUXT_DYNAMODB_CHALLENGES_TABLE: challengesTable,
 	NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE: researchIntegrationsTable,
+	NUXT_DYNAMODB_MEDIA_CLEANUPS_TABLE: mediaCleanupsTable,
 	NUXT_RESEARCH_TOKEN_PEPPER: "r".repeat(64),
 	NUXT_DYNAMODB_SESSIONS_TABLE: sessionsTable,
 	NUXT_MEDIA_BUCKET: mediaBucket,
@@ -173,6 +176,12 @@ before(async () => {
 		BillingMode: "PAY_PER_REQUEST",
 	}));
 	await dynamodb.send(new CreateTableCommand({
+		TableName: mediaCleanupsTable,
+		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+		BillingMode: "PAY_PER_REQUEST",
+	}));
+	await dynamodb.send(new CreateTableCommand({
 		TableName: sessionsTable,
 		AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
 		KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
@@ -181,6 +190,7 @@ before(async () => {
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: challengesTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: churchesTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: researchIntegrationsTable });
+	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: mediaCleanupsTable });
 	await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: sessionsTable });
 	provider = await startMockOidcProvider({ google: true });
 	const port = await freePort();
@@ -211,6 +221,7 @@ after(async () => {
 		await dynamodb.send(new DeleteTableCommand({ TableName: churchesTable }));
 		await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
 		await dynamodb.send(new DeleteTableCommand({ TableName: researchIntegrationsTable }));
+		await dynamodb.send(new DeleteTableCommand({ TableName: mediaCleanupsTable }));
 		await dynamodb.send(new DeleteTableCommand({ TableName: sessionsTable }));
 	} finally {
 		dynamodb.destroy();
@@ -495,6 +506,25 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.equal(serviceChurch.version, 1);
 	assert.ok(!("mediaKey" in serviceChurch));
 	assert.ok(!("photos" in serviceChurch));
+	const mediaImportForbidden = await fetch(`${serviceURL}/${serviceChurch.id}/photos`, {
+		method: "POST",
+		headers: { ...readOnlyHeaders, "content-type": "application/json" },
+		body: "{}",
+	});
+	assert.equal(mediaImportForbidden.status, 403);
+	const mediaImportToken = await issueResearchToken("media import scope test", ["media:import"]);
+	const invalidRemoteImport = await fetch(`${serviceURL}/${serviceChurch.id}/photos`, {
+		method: "POST",
+		headers: {
+			authorization: "Bearer " + mediaImportToken.token,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			sourcePageUrl: "https://commons.wikimedia.org/wiki/File:Example.jpg",
+			imageUrl: "http://127.0.0.1/latest/meta-data",
+		}),
+	});
+	assert.equal(invalidRemoteImport.status, 400);
 	const retriedCreate = await fetch(serviceURL, {
 		method: "POST",
 		headers: { ...serviceHeaders, "content-type": "application/json" },
@@ -1219,7 +1249,19 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.equal(sanitizedThumbnail.exif, undefined);
 	assert.equal((await s3.send(new ListObjectsV2Command({ Bucket: mediaBucket }))).Contents?.length, 4);
 
-	const availableResponse = await fetch(churchURL, {
+	const churchRecord = await dynamodbDocument.send(new GetCommand({
+		TableName: churchesTable,
+		Key: { id: created.id },
+	}));
+	const importedPhoto = {
+		...churchRecord.Item.management.photos[0],
+		imageUrl: "https://upload.wikimedia.org/wikipedia/commons/a/a1/Test.jpg",
+		licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+		reviewStatus: "pending",
+	};
+	churchRecord.Item.management.photos[0] = importedPhoto;
+	await dynamodbDocument.send(new PutCommand({ TableName: churchesTable, Item: churchRecord.Item }));
+	const blockedPublication = await fetch(churchURL, {
 		method: "PUT",
 		headers: {
 			cookie: adminCookie,
@@ -1231,6 +1273,35 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 			...updatePayload,
 			status: "available",
 			version: multipleUploaded.version,
+		}),
+	});
+	assert.equal(blockedPublication.status, 400);
+	const approvedReview = await fetch(`${churchURL}/photos/${importedPhoto.id}/review`, {
+		method: "PATCH",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ version: multipleUploaded.version, reviewStatus: "approved" }),
+	});
+	assert.equal(approvedReview.status, 200);
+	const reviewed = await approvedReview.json();
+	assert.equal(reviewed.photos[0].reviewStatus, "approved");
+
+	const availableResponse = await fetch(churchURL, {
+		method: "PUT",
+		headers: {
+			cookie: adminCookie,
+			origin: baseURL,
+			"x-csrf-token": session.csrfToken,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			...updatePayload,
+			status: "available",
+			version: reviewed.version,
 		}),
 	});
 	assert.equal(availableResponse.status, 200);

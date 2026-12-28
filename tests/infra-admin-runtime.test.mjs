@@ -25,7 +25,7 @@ function policyStatements(source, policyName, endMarker) {
   });
 }
 
-test('Lambda runtime IAM is bounded to challenge, church, research, media, and admin-secret operations', async () => {
+test('Lambda runtime IAM is bounded to challenge, church, research, media cleanup, media storage, and admin-secret operations', async () => {
   const iam = await read('infra/iam.tf');
   const runtime = policyStatements(
     iam,
@@ -48,6 +48,10 @@ test('Lambda runtime IAM is bounded to challenge, church, research, media, and a
     AccessGameSessionsTable: {
       actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
       resources: ['local.dynamodb_sessions_table_arn'],
+    },
+    AccessMediaCleanupRecords: {
+      actions: ['dynamodb:DeleteItem', 'dynamodb:PutItem'],
+      resources: ['aws_dynamodb_table.media_cleanups.arn'],
     },
     AccessDailyChallengesTable: {
       actions: ['dynamodb:ConditionCheckItem', 'dynamodb:DescribeTable', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Scan'],
@@ -78,8 +82,10 @@ test('Lambda runtime IAM is bounded to challenge, church, research, media, and a
   const researchTable = await read('infra/dynamodb.tf');
   assert.match(researchTable, /resource "aws_dynamodb_table" "research_integrations"/);
   assert.match(researchTable, /resource "aws_dynamodb_table" "research_integrations"[\s\S]*?attribute\s+\{\s+name\s+=\s+"id"\s+type\s+=\s+"S"/);
+  assert.match(researchTable, /resource "aws_dynamodb_table" "media_cleanups"[\s\S]*?attribute\s+\{\s+name\s+=\s+"id"\s+type\s+=\s+"S"/);
   const lambda = await read('infra/lambda.tf');
   assert.match(lambda, /NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE\s+=\s+aws_dynamodb_table\.research_integrations\.name/);
+  assert.match(lambda, /NUXT_DYNAMODB_MEDIA_CLEANUPS_TABLE\s+=\s+aws_dynamodb_table\.media_cleanups\.name/);
 });
 
 test('Secrets Manager value and auth fields are not Terraform inputs or Lambda environment values', async () => {
@@ -118,6 +124,11 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
   const pitr = deployStatements.find(({ sid }) => sid === 'ManageChallengePointInTimeRecovery');
   assert.deepEqual(pitr.actions, ['dynamodb:UpdateContinuousBackups']);
   assert.deepEqual(pitr.resources, ['local.dynamodb_challenges_table_arn']);
+  const cleanupPitr = deployStatements.find(({ sid }) => sid === 'ManageMediaCleanupPointInTimeRecovery');
+  assert.deepEqual(cleanupPitr.actions, ['dynamodb:UpdateContinuousBackups']);
+  assert.deepEqual(cleanupPitr.resources, ['aws_dynamodb_table.media_cleanups.arn']);
+  const tables = deployStatements.find(({ sid }) => sid === 'ManageGameTables');
+  assert.equal(tables.resources.filter((resource) => resource === 'aws_dynamodb_table.media_cleanups.arn').length, 1);
 });
 
 test('daily challenge storage is on-demand, recoverability is explicit, and the table is exposed as an output', async () => {

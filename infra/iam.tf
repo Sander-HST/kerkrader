@@ -41,6 +41,18 @@ data "aws_iam_policy_document" "lambda_runtime" {
   }
 
   statement {
+    sid       = "AccessMediaCleanupRecords"
+    actions   = ["dynamodb:DeleteItem", "dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.media_cleanups.arn]
+  }
+
+  statement {
+    sid       = "WriteChurchMedia"
+    actions   = ["s3:DeleteObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${local.media_bucket}/media/churches/*"]
+  }
+
+  statement {
     sid = "AccessDailyChallengesTable"
     actions = [
       "dynamodb:ConditionCheckItem",
@@ -58,13 +70,6 @@ data "aws_iam_policy_document" "lambda_runtime" {
     resources = [data.aws_secretsmanager_secret.admin_session.arn]
   }
 
-  statement {
-    sid     = "WriteChurchMedia"
-    actions = ["s3:DeleteObject", "s3:PutObject"]
-    resources = [
-      "arn:aws:s3:::${local.media_bucket}/media/churches/*",
-    ]
-  }
 }
 
 resource "aws_iam_policy" "lambda_runtime_boundary" {
@@ -162,6 +167,7 @@ data "aws_iam_policy_document" "github_deploy" {
       local.dynamodb_sessions_table_arn,
       local.dynamodb_challenges_table_arn,
       aws_dynamodb_table.research_integrations.arn,
+      aws_dynamodb_table.media_cleanups.arn,
     ]
   }
 
@@ -181,6 +187,12 @@ data "aws_iam_policy_document" "github_deploy" {
     sid       = "ManageResearchPointInTimeRecovery"
     actions   = ["dynamodb:UpdateContinuousBackups"]
     resources = [aws_dynamodb_table.research_integrations.arn]
+  }
+
+  statement {
+    sid       = "ManageMediaCleanupPointInTimeRecovery"
+    actions   = ["dynamodb:UpdateContinuousBackups"]
+    resources = [aws_dynamodb_table.media_cleanups.arn]
   }
 
   statement {

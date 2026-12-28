@@ -371,6 +371,22 @@ test("available status requires a primary photo with complete legal and accessib
 		...existing.management,
 		photos: [{ ...photo, attribution: "" }],
 	}), false);
+	for (const reviewStatus of ["pending", "rejected"]) {
+		const unreviewed = {
+			...existing.management,
+			photos: [{ ...photo, imageUrl: "https://upload.wikimedia.org/image", licenseUrl: "https://creativecommons.org/licenses/by/4.0/", reviewStatus }],
+		};
+		assert.equal(hasPrimaryChurchPhoto(unreviewed), false);
+		assert.throws(() => parseChurchInput({
+			...draft,
+			status: "available",
+			version: 1,
+		}, { ...existing, management: unreviewed }));
+	}
+	assert.equal(hasPrimaryChurchPhoto({
+		...existing.management,
+		photos: [{ ...photo, reviewStatus: "approved" }],
+	}), true);
 });
 
 test("photo processing validates actual format and outputs metadata-free bounded WebP files", async () => {
