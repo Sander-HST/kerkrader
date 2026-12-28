@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomFillSync } from "node:crypto";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 import {
 	CreateTableCommand,
@@ -99,7 +100,7 @@ function startNuxt(port, serverEnv = env) {
 		process.execPath,
 		[
 			"--import",
-			resolve("tests/helpers/mock-google-fetch.mjs"),
+			pathToFileURL(resolve("tests/helpers/mock-google-fetch.mjs")).href,
 			resolve("node_modules", "nuxt", "bin", "nuxt.mjs"),
 			"dev",
 			"--host",
