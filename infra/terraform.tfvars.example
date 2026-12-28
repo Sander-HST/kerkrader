@@ -10,6 +10,7 @@ dynamodb_max_read_request_units  = 1000
 dynamodb_max_write_request_units = 1000
 dynamodb_churches_table_name     = "churches"
 dynamodb_sessions_table_name     = "game-sessions"
+dynamodb_research_integrations_table_name = "research-integrations"
 log_retention_days               = 14
 monthly_budget_amount            = 10
 budget_alert_email               = "replace-with-your-alert-email@example.com"

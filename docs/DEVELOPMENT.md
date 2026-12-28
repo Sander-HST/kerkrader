@@ -55,6 +55,30 @@ In Google Cloud Console, create a separate OAuth client of type **Web applicatio
 
 Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. The current CloudFront API origin-request policy forwards cookies, query strings, `Origin`, and `Content-Type`, but does not yet forward `X-CSRF-Token` or `X-Photo-Metadata`; add both headers before production admin mutations can work. Public static routing must serve the generated admin shells, including direct navigation and refresh of `/admin/kerken/<id>` without exposing private data. Dynamic church IDs cannot all be prerendered; a suitable static fallback/rewrite and its behavior remain to be designed and verified by the infrastructure owner. No Terraform or live AWS configuration is changed here.
 
+## Research integration service tokens
+
+The research integration requires the local `research-integrations` table and an explicit token pepper. Create a private random pepper in the untracked `.env` file:
+
+```powershell
+openssl rand -hex 32
+```
+
+Set the output as `NUXT_RESEARCH_TOKEN_PEPPER` in `.env`; do not commit, print in CI logs, or reuse a production value locally. `npm run db:init` creates the research table and enables TTL on `expiresAt`. Without a valid pepper, both token issuance and the service API fail closed.
+
+An authenticated human admin issues a service token with `POST /api/admin/integrations/research/tokens` using the admin cookie, exact `Origin`, and `X-CSRF-Token`. The JSON body has `name` (maximum 80 characters), `scopes` (a non-empty subset of the four documented scopes), and `expiresInDays` (1–90). The response contains a randomly generated token once; store it in a local secret manager and never in a URL, source file, issue comment, shell history, or log. `GET /api/admin/integrations/research/tokens` lists non-secret metadata. Revoke with `DELETE /api/admin/integrations/research/tokens/{token-id}` using the same human-admin protections. To rotate, issue and verify a replacement, update the local client secret, then revoke the old token. Revocation is checked against DynamoDB on each request. Losing a token means revoking it and issuing a new one; it cannot be recovered.
+
+The service uses bearer-token authentication and HTTPS in production; HTTP is allowed only for loopback development. It has no cookie authentication, OAuth fallback, direct AWS credentials, arbitrary admin forwarding, or outbound URL fetching. Reads cover draft, available, archived and legacy records; only drafts can be changed. The `churches:read` scope searches with `GET /api/integrations/research/churches?search=…&limit=…&cursor=…` and reads one record at `/churches/{id}`. `churches:create-draft` creates at `POST /churches` using the ordinary draft fields and a body `idempotencyKey`. `churches:update-draft` uses `PATCH /churches/{id}` to update allowlisted draft fields and requires `version` plus `idempotencyKey`. `research:write` uses `PUT /churches/{id}/research` to attach validated research metadata, also requiring both. JSON writes are capped at 32 KiB; clients should send `Content-Length` so oversized bodies can be rejected before reading. Do not send idempotency keys in headers or query strings.
+
+Create/update responses contain a restricted draft projection and duplicate flags, not media storage metadata. Exact matching OSM, Wikidata, or Rijksmonument identifiers are rejected; name and nearby matches are warnings for human review. At most 500 records are scanned for a duplicate check; an incomplete scan returns an error instead of silently accepting the write. Search scans at most 50 records per request and returns an opaque cursor; continue until `nextCursor` is null. A matching idempotency retry returns its saved result for 24 hours, while the same key with a different normalized payload returns `409`. Per token, distributed DynamoDB fixed-window limits are 60 reads and 10 writes per minute. Successful operations and bounded failure samples are audited without bodies or credentials. Unauthenticated failures are capped at 20 audit writes per Lambda process per minute; authenticated `429` failures are recorded once per service and action per process per minute, with a maximum of 300 distinct service/action pairs. If that capacity is exceeded, a single sanitized capacity warning is logged for that process and minute; further distinct pairs are not audited in that window.
+
+### Production provisioning status
+
+Terraform now describes the dedicated on-demand `research-integrations` table (TTL, server-side encryption, point-in-time recovery) and the minimum Lambda data-plane actions needed by this integration: `ConditionCheckItem`, `GetItem`, `PutItem`, `UpdateItem`, and `Scan` on that table, plus `TransactWriteItems` limited to the churches and research-integrations table ARNs. The Lambda needs `GetItem`/`Scan` on churches; the existing human catalog creation flow also requires `PutItem` there. No `DeleteItem`, challenge-table, S3, or external-network permission is added for the service API. The Terraform configuration is not evidence that these resources or permissions exist in AWS; no live infrastructure was changed.
+
+Before production use, provision/apply the reviewed Terraform configuration, configure `NUXT_APP_URL=https://kerkrader.nl`, and inject a unique random `NUXT_RESEARCH_TOKEN_PEPPER` as a protected Lambda runtime secret without putting its value in Git or Terraform state. The secret must be consistently available to every Lambda execution environment. Direct production HTTP requests fail closed, regardless of forwarded headers. For the checked-in Lambda/API Gateway topology, explicitly set `NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS=aws-api-gateway` in protected Lambda runtime configuration only after verifying that all untrusted invocations arrive through HTTPS API Gateway, that the Lambda has no function URL or other untrusted invocation path, and that Lambda invoke permissions remain restricted. The app requires a matching Lambda execution context as well as that opt-in; an HTTPS app URL alone is insufficient. CloudFront's API behavior is HTTPS-only, forwards `Authorization`, and disables caching. Do not use the opt-in for a plain HTTP server or a different proxy.
+
+Before any token lookup, each execution environment admits at most 300 syntactically valid bearer-token attempts per minute, including legitimate tokens; exhaustion returns `429`. This is a per-process safety cap, not a distributed limiter, and may deny legitimate traffic under attack. Keep the checked-in API Gateway per-route throttling and Lambda reserved concurrency configured to bound aggregate unauthenticated requests across environments; enforce equivalent ingress limits in any other deployment. Production authentication cannot work if the table, IAM statements, trusted HTTPS ingress, or pepper is missing. Verify the deployed policy and runtime configuration independently before issuing production tokens.
+
 ## Start the local database and app
 
 ```powershell
@@ -107,13 +131,15 @@ npm run test:game
 
 Runs game/date/geometry/session tests without Docker.
 
-Admin authentication, catalog, media, and challenge publication integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
+Admin authentication, catalog, media, challenge publication, and research integration tests use a mock OIDC provider plus isolated DynamoDB Local and MinIO resources:
 
 ```powershell
 docker compose up -d
 npm run db:init
 npm run test:admin
 ```
+
+The admin integration suite verifies service-token issuance, scopes, expiry/revocation, draft-only writes and status races, mass-assignment rejection, idempotent retry behavior, distributed throttling, and redacted audit records.
 
 To run the DynamoDB Local integration test, start Compose and initialize the table first:
 
