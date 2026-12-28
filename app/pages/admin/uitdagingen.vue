@@ -12,9 +12,9 @@
 
 		<section class="challenge-calendar" aria-labelledby="calendar-heading">
 			<div class="challenge-calendar__navigation">
-				<button class="button button--secondary" type="button" :disabled="loadingCalendar" aria-label="Vorige maand" @click="changeMonth(-1)">←</button>
+				<button class="button button--secondary" type="button" :disabled="loadingCalendar || saving" aria-label="Vorige maand" @click="changeMonth(-1)">←</button>
 				<h2 id="calendar-heading">{{ monthLabel }}</h2>
-				<button class="button button--secondary" type="button" :disabled="loadingCalendar" aria-label="Volgende maand" @click="changeMonth(1)">→</button>
+				<button class="button button--secondary" type="button" :disabled="loadingCalendar || saving" aria-label="Volgende maand" @click="changeMonth(1)">→</button>
 			</div>
 			<p v-if="loadingCalendar" role="status">Kalender laden…</p>
 			<div v-else class="challenge-calendar__grid" role="group" :aria-label="`Kalender ${monthLabel}`">
@@ -30,6 +30,7 @@
 						[`is-${day.status}`]: true,
 					}"
 					type="button"
+					:disabled="saving"
 					:aria-label="`${day.date}, ${day.label}${selectedDate === day.date ? ', geselecteerd' : ''}`"
 					:aria-pressed="selectedDate === day.date"
 					@click="selectDate(day.date)"
@@ -80,7 +81,7 @@
 							</label>
 							<label v-if="churchFor(round.churchId)?.photos.length">
 								Foto
-								<select v-model="round.photoId" :disabled="saving" @change="dirty = true">
+								<select v-model="round.photoId" :disabled="saving" @change="markDirty">
 									<option :value="null">Hoofdfoto</option>
 									<option v-for="photo in churchFor(round.churchId)!.photos" :key="photo.id" :value="photo.id">
 										{{ photo.description }}
@@ -193,6 +194,7 @@ interface PreviewRound {
 definePageMeta({ layout: "admin" });
 
 const config = useRuntimeConfig();
+const route = useRoute();
 const csrfToken = useState<string>("admin-csrf-token");
 const weekdays = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"];
 const initialDate = useState<string>("challenge-calendar-initial-date", () => getAmsterdamDate());
@@ -216,19 +218,37 @@ const preview = ref<{ rounds: PreviewRound[] } | null>(null);
 const previewIndex = ref(0);
 const previewReveal = ref(false);
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let calendarRequest = 0;
+let challengeRequest = 0;
+let churchRequest = 0;
+let previewRequest = 0;
+let mounted = false;
+
+function validQueryDate(value: unknown): value is string {
+	if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) return false;
+	const date = new Date(`${value}T00:00:00.000Z`);
+	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function utcCalendarDate(year: number, month: number, day: number): Date {
+	const date = new Date(0);
+	date.setUTCFullYear(year, month, day);
+	date.setUTCHours(0, 0, 0, 0);
+	return date;
+}
 
 const monthLabel = computed(() => {
 	const [year, value] = month.value.split("-").map(Number);
 	return new Intl.DateTimeFormat("nl-NL", { month: "long", year: "numeric", timeZone: "UTC" })
-		.format(new Date(Date.UTC(year!, value! - 1, 1)));
+		.format(utcCalendarDate(year!, value! - 1, 1));
 });
 const firstWeekday = computed(() => {
 	const [year, value] = month.value.split("-").map(Number);
-	return (new Date(Date.UTC(year!, value! - 1, 1)).getUTCDay() + 6) % 7;
+	return (utcCalendarDate(year!, value! - 1, 1).getUTCDay() + 6) % 7;
 });
 const calendarDays = computed(() => {
 	const [year, value] = month.value.split("-").map(Number);
-	const count = new Date(Date.UTC(year!, value!, 0)).getUTCDate();
+	const count = utcCalendarDate(year!, value!, 0).getUTCDate();
 	return Array.from({ length: count }, (_, index) => {
 		const number = index + 1;
 		const date = `${month.value}-${String(number).padStart(2, "0")}`;
@@ -268,6 +288,7 @@ function requestError(errorValue: unknown, fallback: string): string {
 }
 
 async function loadCalendar(select = "") {
+	const request = ++calendarRequest;
 	loadingCalendar.value = true;
 	error.value = "";
 	try {
@@ -275,17 +296,19 @@ async function loadCalendar(select = "") {
 			"/api/admin/challenges",
 			{ query: { month: month.value }, cache: "no-store" },
 		);
+		if (request !== calendarRequest) return;
 		today.value = result.today;
 		entries.value = Object.fromEntries(result.entries.map((entry) => [entry.date, entry.status]));
 		if (select) await selectDate(select);
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "De kalender kon niet worden geladen. Meld opnieuw aan of vernieuw de pagina.");
+		if (request === calendarRequest) error.value = requestError(errorValue, "De kalender kon niet worden geladen. Meld opnieuw aan of vernieuw de pagina.");
 	} finally {
-		loadingCalendar.value = false;
+		if (request === calendarRequest) loadingCalendar.value = false;
 	}
 }
 
 async function loadChurches() {
+	const request = ++churchRequest;
 	loadingChurches.value = true;
 	try {
 		const result = await $fetch<{ items: AdminChurch[] }>("/api/admin/churches", {
@@ -302,15 +325,19 @@ async function loadChurches() {
 				return null;
 			}
 		}));
+		if (request !== churchRequest) return;
 		churches.value = [...result.items, ...selected.filter((church): church is AdminChurch => church !== null)];
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "Beschikbare kerken konden niet worden geladen.");
+		if (request === churchRequest) error.value = requestError(errorValue, "Beschikbare kerken konden niet worden geladen.");
 	} finally {
-		loadingChurches.value = false;
+		if (request === churchRequest) loadingChurches.value = false;
 	}
 }
 
 async function selectDate(date: string) {
+	const request = ++challengeRequest;
+	churchRequest++;
+	loadingChurches.value = false;
 	selectedDate.value = date;
 	rounds.value = [];
 	version.value = null;
@@ -327,6 +354,7 @@ async function selectDate(date: string) {
 			`/api/admin/challenges/${date}`,
 			{ cache: "no-store" },
 		);
+		if (request !== challengeRequest) return;
 		const challenge = result.challenge;
 		rounds.value = challenge?.rounds.map((round) => ({ ...round })) ??
 			Array.from({ length: 5 }, () => ({ churchId: null, photoId: null }));
@@ -334,14 +362,19 @@ async function selectDate(date: string) {
 		selectedStatus.value = challenge?.status ?? null;
 		await loadChurches();
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "De uitdaging kon niet worden geladen.");
+		if (request === challengeRequest) error.value = requestError(errorValue, "De uitdaging kon niet worden geladen.");
 	} finally {
-		loadingChallenge.value = false;
+		if (request === challengeRequest) loadingChallenge.value = false;
 	}
 }
 
 function setChurch(index: number, churchId: string) {
 	rounds.value[index] = { churchId: churchId || null, photoId: null };
+	markDirty();
+}
+
+function markDirty() {
+	previewRequest++;
 	preview.value = null;
 	dirty.value = true;
 }
@@ -350,29 +383,32 @@ function moveRound(index: number, delta: number) {
 	const target = index + delta;
 	if (target < 0 || target >= rounds.value.length) return;
 	[rounds.value[index], rounds.value[target]] = [rounds.value[target]!, rounds.value[index]!];
-	preview.value = null;
-	dirty.value = true;
+	markDirty();
 }
 
 async function saveDraft() {
 	if (!selectedDate.value || !canEdit.value) return;
+	const date = selectedDate.value;
+	const request = challengeRequest;
+	previewRequest++;
 	saving.value = true;
 	error.value = "";
 	notice.value = "";
 	try {
-		const result = await $fetch<{ challenge: ChallengeRecord }>(`/api/admin/challenges/${selectedDate.value}`, {
+		const result = await $fetch<{ challenge: ChallengeRecord }>(`/api/admin/challenges/${date}`, {
 			method: "PUT",
 			headers: { "x-csrf-token": csrfToken.value },
 			body: { version: version.value, rounds: rounds.value },
 		});
+		if (month.value === date.slice(0, 7)) entries.value = { ...entries.value, [date]: "draft" };
+		if (request !== challengeRequest) return;
 		version.value = result.challenge.version;
 		selectedStatus.value = result.challenge.status;
 		dirty.value = false;
 		preview.value = null;
 		notice.value = "Het concept is opgeslagen.";
-		entries.value = { ...entries.value, [selectedDate.value]: "draft" };
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "Het concept kon niet worden opgeslagen. Vernieuw de pagina bij een versieconflict.");
+		if (request === challengeRequest) error.value = requestError(errorValue, "Het concept kon niet worden opgeslagen. Vernieuw de pagina bij een versieconflict.");
 	} finally {
 		saving.value = false;
 	}
@@ -380,18 +416,21 @@ async function saveDraft() {
 
 async function validateDraft() {
 	if (!selectedDate.value || version.value === null) return;
+	const date = selectedDate.value;
+	const request = challengeRequest;
 	saving.value = true;
 	error.value = "";
 	notice.value = "";
 	try {
-		await $fetch(`/api/admin/challenges/${selectedDate.value}/validate`, {
+		await $fetch(`/api/admin/challenges/${date}/validate`, {
 			method: "POST",
 			headers: { "x-csrf-token": csrfToken.value },
 			body: { version: version.value },
 		});
+		if (request !== challengeRequest) return;
 		notice.value = "De uitdaging is geldig: vijf verschillende beschikbare kerken met bruikbare foto's.";
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "De uitdaging voldoet nog niet aan de publicatievoorwaarden.");
+		if (request === challengeRequest) error.value = requestError(errorValue, "De uitdaging voldoet nog niet aan de publicatievoorwaarden.");
 	} finally {
 		saving.value = false;
 	}
@@ -399,23 +438,27 @@ async function validateDraft() {
 
 async function publish() {
 	if (!selectedDate.value || version.value === null) return;
+	const date = selectedDate.value;
+	const request = challengeRequest;
+	previewRequest++;
 	saving.value = true;
 	error.value = "";
 	notice.value = "";
 	try {
-		const result = await $fetch<{ challenge: ChallengeRecord }>(`/api/admin/challenges/${selectedDate.value}/publish`, {
+		const result = await $fetch<{ challenge: ChallengeRecord }>(`/api/admin/challenges/${date}/publish`, {
 			method: "POST",
 			headers: { "x-csrf-token": csrfToken.value },
 			body: { version: version.value },
 		});
+		if (month.value === date.slice(0, 7)) entries.value = { ...entries.value, [date]: "published" };
+		if (request !== challengeRequest) return;
 		version.value = result.challenge.version;
 		selectedStatus.value = "published";
 		dirty.value = false;
-		entries.value = { ...entries.value, [selectedDate.value]: "published" };
 		notice.value = "De uitdaging is gepubliceerd en vergrendeld.";
 		preview.value = null;
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "Publiceren is niet gelukt. Controleer de vijf rondes en probeer opnieuw.");
+		if (request === challengeRequest) error.value = requestError(errorValue, "Publiceren is niet gelukt. Controleer de vijf rondes en probeer opnieuw.");
 	} finally {
 		saving.value = false;
 	}
@@ -423,16 +466,21 @@ async function publish() {
 
 async function loadPreview() {
 	if (!selectedDate.value || version.value === null) return;
+	const date = selectedDate.value;
+	const request = challengeRequest;
+	const previewId = ++previewRequest;
 	error.value = "";
 	try {
-		preview.value = await $fetch<{ rounds: PreviewRound[] }>(
-			`/api/admin/challenges/${selectedDate.value}/preview`,
+		const result = await $fetch<{ rounds: PreviewRound[] }>(
+			`/api/admin/challenges/${date}/preview`,
 			{ cache: "no-store" },
 		);
+		if (request !== challengeRequest || previewId !== previewRequest) return;
+		preview.value = result;
 		previewIndex.value = 0;
 		previewReveal.value = false;
 	} catch (errorValue) {
-		error.value = requestError(errorValue, "Het voorbeeld kan niet worden geopend. Sla eerst een volledig concept op.");
+		if (request === challengeRequest && previewId === previewRequest) error.value = requestError(errorValue, "Het voorbeeld kan niet worden geopend. Sla eerst een volledig concept op.");
 	}
 }
 
@@ -444,8 +492,13 @@ function changePreviewRound(delta: number) {
 
 async function changeMonth(delta: number) {
 	const [year, value] = month.value.split("-").map(Number);
-	const date = new Date(Date.UTC(year!, value! - 1 + delta, 1));
-	month.value = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+	const date = utcCalendarDate(year!, value! - 1 + delta, 1);
+	if (date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999) return;
+	month.value = `${String(date.getUTCFullYear()).padStart(4, "0")}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+	challengeRequest++;
+	churchRequest++;
+	loadingChurches.value = false;
+	loadingChallenge.value = false;
 	selectedDate.value = "";
 	entries.value = {};
 	await loadCalendar();
@@ -456,12 +509,28 @@ watch(churchSearch, () => {
 	searchTimer = setTimeout(() => void loadChurches(), 250);
 });
 
+function loadQueryDate() {
+	const date = validQueryDate(route.query.date) ? route.query.date : getAmsterdamDate();
+	challengeRequest++;
+	churchRequest++;
+	loadingChurches.value = false;
+	loadingChallenge.value = false;
+	selectedDate.value = "";
+	entries.value = {};
+	month.value = date.slice(0, 7);
+	void loadCalendar(date);
+}
+
 onMounted(() => {
+	mounted = true;
 	today.value = getAmsterdamDate();
-	month.value = today.value.slice(0, 7);
-	void loadCalendar(today.value);
+	loadQueryDate();
+});
+watch(() => route.query.date, () => {
+	if (mounted) loadQueryDate();
 });
 onBeforeUnmount(() => {
+	mounted = false;
 	if (searchTimer) clearTimeout(searchTimer);
 });
 </script>

@@ -206,6 +206,7 @@ test("admin APIs deny anonymous and game-cookie-only requests without caching", 
 		"/api/admin/session",
 		"/api/admin/churches",
 		"/api/admin/churches/opaque-id",
+		"/api/admin/dashboard",
 		"/api/admin/challenges?month=2026-12",
 		"/api/admin/challenges/2026-12-27",
 	]) {
@@ -283,6 +284,39 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.ok(session.csrfToken);
 	assert.ok(session.expiresAt > Date.now());
 	assert.ok(!JSON.stringify(session).includes("test-access-token"));
+
+	const emptyDashboardResponse = await fetch(`${baseURL}/api/admin/dashboard`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(emptyDashboardResponse.status, 200);
+	assert.match(emptyDashboardResponse.headers.get("cache-control") ?? "", /no-store/);
+	const emptyDashboard = await emptyDashboardResponse.json();
+	assert.deepEqual(emptyDashboard.catalog, { total: 0, available: 0, eligible: 0, draft: 0, archived: 0 });
+	assert.equal(emptyDashboard.consecutivePublishedDays, 0);
+	assert.equal(emptyDashboard.days.length, 30);
+	assert.ok(emptyDashboard.days.every((day) => day.status === "missing"));
+
+	const futureDates = Array.from({ length: 42 }, (_, index) => {
+		const date = new Date(`${emptyDashboard.today}T00:00:00.000Z`);
+		date.setUTCDate(date.getUTCDate() + index);
+		return date.toISOString().slice(0, 10);
+	});
+	await Promise.all(futureDates.map((id) => dynamodbDocument.send(new PutCommand({
+		TableName: challengesTable,
+		Item: { id, status: "published", privateMarker: "dashboard-private-marker" },
+	}))));
+	try {
+		const response = await fetch(`${baseURL}/api/admin/dashboard`, { headers: { cookie: adminCookie } });
+		assert.equal(response.status, 200);
+		const body = await response.text();
+		assert.equal(JSON.parse(body).consecutivePublishedDays, 42);
+		assert.ok(!body.includes("dashboard-private-marker"));
+	} finally {
+		await Promise.all(futureDates.map((id) => dynamodbDocument.send(new DeleteCommand({
+			TableName: challengesTable,
+			Key: { id },
+		}))));
+	}
 
 	const catalogURL = `${baseURL}/api/admin/churches`;
 	const draft = {
@@ -979,6 +1013,21 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.equal(calendar.status, 200);
 	assert.ok((await calendar.json()).entries.some((entry) => entry.date === scheduledDate && entry.status === "published"));
 
+	const dashboardResponse = await fetch(`${baseURL}/api/admin/dashboard`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(dashboardResponse.status, 200);
+	assert.match(dashboardResponse.headers.get("cache-control") ?? "", /no-store/);
+	const dashboardText = await dashboardResponse.text();
+	const dashboard = JSON.parse(dashboardText);
+	assert.equal(dashboard.today, amsterdamToday);
+	assert.equal(dashboard.days.find((day) => day.date === scheduledDate)?.status, "published");
+	assert.equal(dashboard.days.find((day) => day.date === duplicateDate.toISOString().slice(0, 10))?.status, "draft");
+	assert.ok(dashboard.catalog.eligible >= 5);
+	assert.ok(!dashboardText.includes(churches[0].id));
+	assert.ok(!dashboardText.includes(churches[0].name));
+	assert.ok(!dashboardText.includes(String(churches[0].coordinates.lat)));
+
 	const usageResponse = await fetch(`${catalogURL}?search=${encodeURIComponent(churches[0].name)}`, {
 		headers: { cookie: adminCookie },
 	});
@@ -992,6 +1041,24 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	assert.ok(!publicDailyBody.includes(churches[0].name));
 	assert.ok(!publicDailyBody.includes(churches[0].id));
 	assert.ok(!publicDailyBody.includes(String(churches[0].coordinates.lat)));
+
+	await dynamodb.send(new DeleteTableCommand({ TableName: challengesTable }));
+	try {
+		const failedDashboard = await fetch(`${baseURL}/api/admin/dashboard`, {
+			headers: { cookie: adminCookie },
+		});
+		assert.equal(failedDashboard.status, 500);
+		assert.match(failedDashboard.headers.get("cache-control") ?? "", /no-store/);
+		assert.equal((await failedDashboard.json()).catalog, undefined);
+	} finally {
+		await dynamodb.send(new CreateTableCommand({
+			TableName: challengesTable,
+			AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+			KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+			BillingMode: "PAY_PER_REQUEST",
+		}));
+		await waitUntilTableExists({ client: dynamodb, maxWaitTime: 30 }, { TableName: challengesTable });
+	}
 
 	const crossOriginLogout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",
@@ -1028,8 +1095,13 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		}
 		await new Promise((resolveWait) => setTimeout(resolveWait, 500));
 	}
-	await stopNuxt(revokedServer);
 	assert.equal(revoked?.status, 403);
+	const revokedDashboard = await fetch(`${revokedBaseURL}/api/admin/dashboard`, {
+		headers: { cookie: adminCookie },
+	});
+	assert.equal(revokedDashboard.status, 403);
+	assert.match(revokedDashboard.headers.get("cache-control") ?? "", /no-store/);
+	await stopNuxt(revokedServer);
 	const logout = await fetch(`${baseURL}/api/auth/logout`, {
 		method: "POST",
 		headers: {
