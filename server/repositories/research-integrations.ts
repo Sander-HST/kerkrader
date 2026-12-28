@@ -268,6 +268,7 @@ export async function transactResearchChurchWrite(
 	audit: ResearchAuditEvent,
 	event: H3Event,
 	now: number,
+	cleanupId?: string,
 ): Promise<void> {
 	const { dynamodbChurchesTable } = useRuntimeConfig(event);
 	const idempotencyTable = tableName(event);
@@ -320,6 +321,15 @@ export async function transactResearchChurchWrite(
 					ExpressionAttributeNames: { "#id": "id" },
 				},
 			},
+			...(cleanupId ? [{
+				Delete: {
+					TableName: useRuntimeConfig(event).dynamodbMediaCleanupsTable,
+					Key: { id: cleanupId },
+					ConditionExpression: "#status = :pending",
+					ExpressionAttributeNames: { "#status": "status" },
+					ExpressionAttributeValues: { ":pending": "pending" },
+				},
+			}] : []),
 		],
 	}));
 }

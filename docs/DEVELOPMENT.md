@@ -94,6 +94,10 @@ Uploads stream through the same-origin authenticated Nitro API; the browser neve
 
 Processed keys are `media/churches/{opaque-uuid}/original.webp` and `media/churches/{opaque-uuid}/thumbnail.webp`. Each upload gets a fresh random UUID prefix; names, addresses, coordinates, answers, and source metadata never appear in object keys or S3 object metadata. Reordering or removing a photo updates catalog metadata only; existing objects are retained because active game sessions may still reference them.
 
+Research service tokens may receive a separate `media:import` scope. The import operation accepts only Wikimedia Commons HTTPS file/image hosts and verifies the exact page, image, author, and CC0 1.0, CC BY 4.0, or CC BY-SA 4.0 license through Commons metadata before downloading. DNS/IP validation pins each request to a public IPv4 address, redirects are rejected, and both metadata/image downloads are bounded. Imported photos require an administrator to inspect the source and license links in the church editor and explicitly approve them before the photo can be used for publication.
+
+Each import writes a pending cleanup record to `media-cleanups` before uploading either object. A successful DynamoDB transaction attaches the photo and consumes the pending record atomically; failed or interrupted imports remain retryable. The scheduled Lambda claims work with a lease, checks church media references, and retries S3 deletes idempotently. Records with references are blocked and retained instead of deleted. Deferred and blocked work appears in CloudWatch logs and the `media-cleanup-unresolved` alarm. The cleanup table intentionally has no TTL; inspect it with cleanup logs when investigating unresolved records. The scheduled worker scans cleanup/catalog tables, so monitor scan cost and revisit the design before the catalogs become large.
+
 To verify persistence, upload a photo through the admin UI, restart MinIO with `docker compose restart minio`, then reload the admin page and game. `docker compose down` retains named volumes; do not add `-v` if you want to keep local data. Gameplay and admin integration tests require DynamoDB Local and MinIO.
 
 `npm run db:init` creates the `daily-challenges` table idempotently; it does not erase existing drafts or publications. The table uses a string `id` partition key, with no TTL or secondary index. Local seed data has no scheduled challenge by default, so the first daily request generates and persists a challenge. If an unpublished draft exists for that day, it is retained separately and is not published automatically.
@@ -110,14 +114,15 @@ The local MinIO services use a digest-pinned public Chainguard image containing 
 
 The admin API performs a bounded upload through the existing API Gateway and Nitro Lambda; it does not use presigned URLs, a staging bucket, browser-to-S3 CORS, or a separately credentialed uploader. Production photos must continue to be stored in the private media bucket and read through CloudFront `/media/*` with OAC. The frontend deployment identity must not write or delete media.
 
-Before enabling production catalog mutations, the infrastructure owner must:
+Before relying on production catalog/media operations, the infrastructure owner must verify the Terraform plan has been reviewed and the configured resources and permissions have been applied through the authorized deployment process. The checked-in roles are scoped as follows:
 
-1. Add `s3:PutObject` and `s3:DeleteObject` to the Nitro Lambda role, scoped only to `arn:aws:s3:::<media-bucket>/media/churches/*`. Delete is used solely to roll back newly attempted original/thumbnail writes when a partial S3 operation or conditional DynamoDB update fails. Photo removal from the catalog does not delete the object. The handler needs no `s3:GetObject`, `s3:ListBucket`, ACL, bucket-management, or staging-bucket permission.
-2. Keep the existing private media bucket, public-access block, CloudFront OAC read path, and `NUXT_MEDIA_BUCKET` Lambda value. Production must leave `NUXT_MEDIA_USE_LOCAL` false and must not set an S3 endpoint or static access keys; the AWS SDK uses the Lambda execution role.
-3. Update the CloudFront `/api/*` origin-request policy to forward `X-CSRF-Token` and `X-Photo-Metadata` in addition to its current cookies, query strings, `Origin`, and `Content-Type`. Keep API caching disabled and the required write methods enabled. The upload uses `Content-Type`; the body is streamed and size-limited in Nitro even if `Content-Length` is absent.
-4. Ensure access/application logs do not record request bodies or the `X-Photo-Metadata` header. The header carries legal attribution and accessible descriptions; application error logs intentionally contain no request fields, photo metadata, or object keys.
+1. The Nitro role has only `s3:PutObject`/`s3:DeleteObject` for `arn:aws:s3:::<media-bucket>/media/churches/*`; it has no read, list, ACL, bucket-management, or staging-bucket permission.
+2. The scheduled cleanup Lambda has a distinct role with `s3:DeleteObject` on that same prefix only, plus cleanup-table claim/list/delete and church-table scan permissions.
+3. Keep the private media bucket, public-access block, CloudFront OAC read path, and `NUXT_MEDIA_BUCKET`. Production must leave `NUXT_MEDIA_USE_LOCAL` false and must not set an S3 endpoint or static access keys; the AWS SDK uses the Lambda execution role.
+4. The Terraform-managed `media-cleanups` table has no TTL. The five-minute EventBridge schedule, cleanup Lambda, and CloudWatch alarm must be provisioned and monitored.
+5. Keep API caching disabled and ensure access/application logs do not record request bodies, authorization values, source contents, or image bytes.
 
-The handler limits raw uploads to 3 MiB, keeping their base64-encoded API Gateway/Lambda invocation payload below the synchronous Lambda request limit. Native image processing uses Sharp 0.35.6, whose Node engine requirement is `>=20.9.0`; its Linux x64 build is included by the existing `aws-lambda` deployment target. Verify the bundled native module with `npm run build:lambda` before deployment. The repository currently targets `nodejs22.x` and the default Lambda x86_64 architecture. These are documented prerequisites only; no Terraform, IAM, CloudFront, or live AWS changes are included.
+The handler limits raw uploads to 3 MiB, keeping their base64-encoded API Gateway/Lambda invocation payload below the synchronous Lambda request limit. Native image processing uses Sharp 0.35.6, whose Node engine requirement is `>=20.9.0`; its Linux x64 build is included by the existing `aws-lambda` deployment target. `npm run build:lambda` also bundles the scheduled cleanup entrypoint in the same deployment archive. The repository currently targets `nodejs22.x` and the default Lambda x86_64 architecture. Terraform changes are configuration only; no apply, deployment, or live AWS change was performed for this task.
 
 ## Tests and checks
 
@@ -139,7 +144,7 @@ npm run db:init
 npm run test:admin
 ```
 
-The admin integration suite verifies service-token issuance, scopes, expiry/revocation, draft-only writes and status races, mass-assignment rejection, idempotent retry behavior, distributed throttling, and redacted audit records.
+The admin integration suite verifies service-token issuance, scopes, expiry/revocation, draft-only writes and status races, mass-assignment rejection, idempotent retry behavior, distributed throttling, and redacted audit records. Focused media-import/cleanup tests also run within `npm run test:admin` and can be run directly with `node --experimental-strip-types --test tests/media-cleanup.test.mjs tests/research-media-import.test.mjs`.
 
 To run the DynamoDB Local integration test, start Compose and initialize the table first:
 
