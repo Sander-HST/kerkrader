@@ -8,7 +8,7 @@
 			<span class="today-label">Dagelijkse uitdaging</span>
 		</header>
 
-		<main v-if="gameResult" class="results-main">
+		<main v-if="gameResult && rounds.length === 5" class="results-main">
 			<section class="results-hero">
 				<div class="results-hero__medal" aria-hidden="true">✦</div>
 				<p class="eyebrow">Uitdaging afgerond · {{ formattedDate }}</p>
@@ -17,7 +17,7 @@
 					<strong>{{ gameResult.totalScore.toLocaleString("nl-NL") }}</strong>
 					<span> / {{ gameResult.maxScore.toLocaleString("nl-NL") }} punten</span>
 				</p>
-				<div class="results-towers" aria-label="Alle vijf kerken gespeeld">
+				<div class="results-towers" role="img" aria-label="Alle vijf kerken gespeeld">
 					<svg v-for="round in 5" :key="round" viewBox="0 0 30 42" aria-hidden="true">
 						<path
 							d="M15 2 11 8v5H7v6H5v20h20V19h-2v-6h-4V8l-4-6Zm-4 16h8v4h-8v-4Zm-1 8h3v3h-3v-3Zm7 0h3v3h-3v-3Z"
@@ -26,8 +26,13 @@
 					</svg>
 				</div>
 				<p class="countdown">
-					<span class="countdown__label">De volgende uitdaging over</span>
+					<span class="countdown__label">Nieuwe speeldag</span>
 					<strong>{{ countdown }}</strong>
+				</p>
+				<p>De beschikbaarheid van de volgende uitdaging wordt op de nieuwe speeldag gecontroleerd.</p>
+				<p v-if="statistics">
+					Gemiddelde afstand: <strong>{{ formatDistance(statistics.meanDistance) }}</strong> ·
+					Beste ronde: <strong>kerk {{ statistics.bestIndex + 1 }}</strong>
 				</p>
 			</section>
 
@@ -39,9 +44,17 @@
 					</div>
 					<span>{{ gameResult.rounds.length }} / 5</span>
 				</div>
+				<p>Genummerde cirkels zijn jouw gokken; vierkanten zijn de juiste locaties. Kies een ronde om deze op de kaart te bekijken.</p>
+				<button class="button button--secondary" type="button" :aria-pressed="selectedRound === null" @click="selectedRound = null">
+					Toon alle rondes
+				</button>
+				<ClientOnly>
+					<ResultsMap :rounds="rounds" :selected="selectedRound" />
+					<template #fallback><p>Historische kaart laden…</p></template>
+				</ClientOnly>
 				<article
 					v-for="(round, index) in gameResult.rounds"
-					:key="round.churchId"
+					:key="index"
 					class="result-row panel"
 				>
 					<ChurchPhoto />
@@ -58,7 +71,15 @@
 						<span>Punten</span>
 						<strong>+{{ round.score.toLocaleString("nl-NL") }}</strong>
 					</div>
+					<button class="button button--secondary" type="button" :aria-pressed="selectedRound === index" @click="selectedRound = index">
+						Bekijk ronde {{ index + 1 }}
+					</button>
 				</article>
+				<section v-if="selectedRound !== null && gameResult.rounds[selectedRound]" class="panel result-detail" aria-labelledby="result-detail-title">
+					<h3 id="result-detail-title">Ronde {{ selectedRound + 1 }}: {{ gameResult.rounds[selectedRound]!.churchName }}</h3>
+					<p>{{ gameResult.rounds[selectedRound]!.location }} · {{ formatDistance(gameResult.rounds[selectedRound]!.distanceKm) }} · {{ gameResult.rounds[selectedRound]!.score.toLocaleString("nl-NL") }} punten</p>
+					<p>{{ gameResult.rounds[selectedRound]!.historicalDescription }}</p>
+				</section>
 			</section>
 
 			<div class="results-actions">
@@ -69,20 +90,30 @@
 				<DevResetGame />
 			</div>
 			<p v-if="shareMessage" class="share-message" role="status">{{ shareMessage }}</p>
+			<label v-if="showManualShare" class="share-manual">
+				Kopieer deze tekst zelf:
+				<textarea readonly :value="createShareText(gameResult)" rows="9" @focus="($event.target as HTMLTextAreaElement).select()" />
+			</label>
 		</main>
 		<div v-else class="loading-panel panel" role="status">
-			<p>{{ notice || "Je resultaat wordt geladen…" }}</p>
+			<p>{{ notice || (gameResult ? "Je volledige resultaat kon niet worden geladen." : "Je resultaat wordt geladen…") }}</p>
 			<button v-if="notice" class="button button--primary" type="button" @click="retry">Probeer opnieuw</button>
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
-import { millisecondsUntilNextAmsterdamDay } from "../game/dailyDate";
+import { getAmsterdamDate, millisecondsUntilNextAmsterdamDay } from "../game/dailyDate";
+import { completedRounds, createShareText, resultStatistics } from "../game/resultPresentation";
 
-const { gameResult, initialized, notice, retry } = useDailyGame();
+const { gameResult, session, initialized, notice, retry } = useDailyGame();
 const millisecondsLeft = ref(millisecondsUntilNextAmsterdamDay());
+const today = ref(getAmsterdamDate());
 const shareMessage = ref("");
+const showManualShare = ref(false);
+const selectedRound = ref<number | null>(null);
+const rounds = computed(() => completedRounds(gameResult.value, session.value));
+const statistics = computed(() => gameResult.value ? resultStatistics(gameResult.value.rounds) : null);
 let countdownTimer: number | undefined;
 
 const formattedDate = computed(() => {
@@ -104,11 +135,12 @@ const performanceTitle = computed(() => {
 });
 
 const countdown = computed(() => {
+	if (gameResult.value && today.value !== gameResult.value.challengeDate) return "De nieuwe speeldag is begonnen";
 	const seconds = Math.max(0, Math.floor(millisecondsLeft.value / 1000));
 	const hours = Math.floor(seconds / 3600);
 	const minutes = Math.floor((seconds % 3600) / 60);
 	const remainingSeconds = seconds % 60;
-	return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+	return `over ${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
 });
 const shareLabel = computed(() =>
 	typeof navigator !== "undefined" && typeof navigator.share === "function"
@@ -121,36 +153,32 @@ function formatDistance(distanceKm: number): string {
 	return `${new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(distanceKm)} km`;
 }
 
-function createShareText(): string {
-	const result = gameResult.value;
-	if (!result) return "";
-	const indicators = result.rounds
-		.map((round, index) => {
-			const mark = round.score >= 800 ? "🟩" : round.score >= 400 ? "🟨" : "🟧";
-			return `Kerk ${index + 1}: ${mark}`;
-		})
-		.join("\n");
-	return `Kerkrader.nl · ${result.challengeDate}\n${result.totalScore.toLocaleString("nl-NL")} / ${result.maxScore.toLocaleString("nl-NL")} punten\n${indicators}\n\nRaad waar de kerk staat: https://kerkrader.nl`;
-}
-
 async function shareResults(): Promise<void> {
-	const text = createShareText();
-	try {
-		if (typeof navigator.share === "function") {
+	if (!gameResult.value) return;
+	const text = createShareText(gameResult.value);
+	shareMessage.value = "";
+	showManualShare.value = false;
+	if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+		try {
 			await navigator.share({ title: "Mijn Kerkrader-score", text });
 			shareMessage.value = "Je score is gedeeld.";
 			return;
+		} catch (error) {
+			if (error instanceof Error && error.name === "AbortError") {
+				shareMessage.value = "Delen geannuleerd.";
+				return;
+			}
 		}
-		if (!navigator.clipboard?.writeText) {
+	}
+	try {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
 			throw new Error("Kopiëren wordt niet ondersteund in deze browser.");
 		}
 		await navigator.clipboard.writeText(text);
 		shareMessage.value = "Je spoiler-vrije score staat op je klembord.";
-	} catch (error) {
-		if (error instanceof DOMException && error.name === "AbortError") return;
-		console.error("De score kon niet worden gedeeld of gekopieerd.", error);
-		shareMessage.value =
-			"De score delen lukte niet. Controleer de deel- of klembordtoestemming van je browser.";
+	} catch {
+		showManualShare.value = true;
+		shareMessage.value = "Delen of kopiëren lukte niet. Kopieer de tekst hieronder zelf.";
 	}
 }
 
@@ -161,6 +189,7 @@ onMounted(() => {
 	}
 	countdownTimer = window.setInterval(() => {
 		millisecondsLeft.value = millisecondsUntilNextAmsterdamDay();
+		today.value = getAmsterdamDate();
 	}, 1000);
 });
 onUnmounted(() => {

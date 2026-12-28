@@ -197,6 +197,14 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.getByRole("button", { name: "Bekijk je resultaat" }).click();
 	await expect(page).toHaveURL(/\/resultaat$/);
 	await expect(page.locator(".result-row")).toHaveCount(5);
+	await expect(page.locator(".results-map__marker--guess")).toHaveCount(5);
+	await expect(page.locator(".results-map__marker--answer")).toHaveCount(5);
+	await page.getByRole("button", { name: "Bekijk ronde 3" }).click();
+	await expect(page.getByRole("button", { name: "Bekijk ronde 3" })).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator(".result-detail")).toContainText("Ronde 3:");
+	await expect(page.locator(".results-map__marker.is-muted")).toHaveCount(8);
+	await page.getByRole("button", { name: "Toon alle rondes" }).click();
+	await expect(page.locator(".results-map__marker.is-muted")).toHaveCount(0);
 	await page.reload();
 	await expect(page.locator(".result-row")).toHaveCount(5);
 	await page.goto("/raad");
