@@ -229,3 +229,100 @@ test("archive errors show retry while coordinate entry remains usable", async ({
 		localStorage.getItem("kerkrader.daily-draft.v2"),
 	)).coordinates).toEqual({ lat: 52, lng: 5 });
 });
+
+for (const viewport of [{ width: 360, height: 800 }, { width: 800, height: 360 }, { width: 768, height: 1024 }]) {
+	test(`responsive gameplay at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+		const archive = makeRepresentativePmtiles();
+		await page.setViewportSize(viewport);
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await page.route("http://127.0.0.1:8088/netherlands.pmtiles", async (route) => {
+			const match = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range || "");
+			if (!match) return route.fulfill({ status: 200, body: archive, headers: { "access-control-allow-origin": "*" } });
+			const start = Number(match[1]);
+			const end = Math.min(Number(match[2]), archive.length - 1);
+			await route.fulfill({
+				status: 206,
+				body: archive.subarray(start, end + 1),
+				headers: {
+					"access-control-allow-origin": "*",
+					"access-control-expose-headers": "Accept-Ranges, Content-Range, Content-Length",
+					"content-range": `bytes ${start}-${end}/${archive.length}`,
+					"accept-ranges": "bytes",
+				},
+			});
+		});
+		await page.goto("/raad");
+		const map = page.locator(".game-map .maplibregl-map");
+		const canvas = map.locator(".maplibregl-canvas");
+		await expect(canvas).toBeVisible();
+		await canvas.evaluate((element) => { window.originalGameCanvas = element; });
+		const toggle = page.getByRole("button", { name: "Vergroot kaart" });
+		await toggle.click();
+		await expect(page.getByRole("button", { name: "Verklein kaart" })).toHaveAttribute("aria-pressed", "true");
+		await expect(page.locator(".game-clue")).toBeHidden();
+		await expect(map.locator(".maplibregl-ctrl-attrib")).toBeVisible();
+		await expect.poll(() => canvas.evaluate((element) =>
+			element.clientWidth === element.closest(".game-map__custom").clientWidth && element.clientHeight === element.closest(".game-map__custom").clientHeight,
+		)).toBe(true);
+		if (viewport.width === 360) {
+			await canvas.scrollIntoViewIfNeeded();
+			const box = await canvas.boundingBox();
+			const x = box.x + box.width / 2;
+			const y = box.y + box.height / 2;
+			const scrollY = await page.evaluate(() => window.scrollY);
+			const client = await page.context().newCDPSession(page);
+			await client.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+			await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] });
+			await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 50, y: y + 40, id: 1 }] });
+			await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+			await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+			expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+			await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x - 30, y, id: 1 }, { x: x + 30, y, id: 2 }] });
+			await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 60, y, id: 1 }, { x: x + 60, y, id: 2 }] });
+			await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+			await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+			expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+			await client.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+			await client.detach();
+		}
+		await canvas.click({ position: { x: 100, y: 100 } });
+		await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+		await page.getByRole("button", { name: "Verklein kaart" }).click();
+		await expect(page.locator(".game-clue")).toBeVisible();
+		await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+		await page.getByRole("button", { name: "Vergroot de kerkfoto" }).click();
+		await expect(page.getByRole("dialog", { name: "Vergrote kerkfoto" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("button", { name: "Vergroot de kerkfoto" })).toBeFocused();
+		await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+		const rounds = viewport.width === 360 ? 5 : 1;
+		for (let round = 1; round <= rounds; round++) {
+			await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
+			if (round > 1) await canvas.click({ position: { x: 100, y: 100 } });
+			await page.getByRole("button", { name: "Bevestig je gok" }).click();
+			await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
+			await page.getByRole("button", { name: "Vergroot kaart" }).click();
+			await expect(page.getByRole("button", { name: "Verklein kaart" })).toHaveAttribute("aria-pressed", "true");
+			await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
+			await expect(map.locator(".maplibregl-ctrl-attrib")).toBeVisible();
+			await expect.poll(() => canvas.evaluate((element) =>
+				element.clientHeight === element.closest(".game-map__custom").clientHeight,
+			)).toBe(true);
+			await expect.poll(() => canvas.evaluate((element) => {
+				const box = element.getBoundingClientRect();
+				return [...element.closest(".game-map__custom").querySelectorAll(".game-map__guess-pin, .game-map__answer-pin")].every((pin) => {
+					const bounds = pin.getBoundingClientRect();
+					return bounds.left >= box.left && bounds.top >= box.top && bounds.right <= box.right && bounds.bottom <= box.bottom;
+				});
+			})).toBe(true);
+			await page.getByRole("button", { name: "Verklein kaart" }).click();
+			expect(await canvas.evaluate((element) => element === window.originalGameCanvas)).toBe(true);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+			if (round < rounds) await page.getByRole("button", { name: "Volgende kerk" }).click();
+		}
+		if (rounds === 5) {
+			await page.getByRole("button", { name: "Bekijk je resultaat" }).click();
+			await expect(page.locator(".result-row")).toHaveCount(5);
+		}
+	});
+}

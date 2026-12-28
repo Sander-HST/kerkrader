@@ -33,8 +33,8 @@
 					</p>
 				</div>
 
-				<div class="game-layout">
-					<section class="game-clue panel">
+				<div class="game-layout" :class="{ 'game-layout--map-expanded': mapExpanded }">
+					<section v-show="!mapExpanded" class="game-clue panel">
 						<ChurchPhoto :media-key="currentPrompt.mediaKey" />
 						<div class="game-clue__body">
 							<p class="eyebrow">Aanwijzing</p>
@@ -46,6 +46,16 @@
 					</section>
 
 					<section class="game-map-panel panel" aria-label="Kaart en antwoord">
+						<div class="game-map-toolbar">
+							<button
+								class="button button--secondary"
+								type="button"
+								:aria-pressed="mapExpanded"
+								@click="mapExpanded = !mapExpanded"
+							>
+								{{ mapExpanded ? "Verklein kaart" : "Vergroot kaart" }}
+							</button>
+						</div>
 						<GameMap
 							:guess="selectedGuess"
 							:result="revealResult"
@@ -134,6 +144,7 @@ const {
 	retry,
 } = useDailyGame();
 const selectedGuess = ref<Coordinates | null>(null);
+const mapExpanded = ref(false);
 const freshReveal = ref(false);
 const displayedScore = ref(0);
 let scoreFrame: number | undefined;

@@ -223,14 +223,14 @@ function onPointerEnd(event: PointerEvent): void {
 .church-photo__expand { position: absolute; top: 0.5rem; right: 0.5rem; padding: 0.35rem 0.5rem; background: #292d2a; color: white; font-size: 0.75rem; }
 .church-photo__status { position: absolute; inset: auto 0 0; padding: 0.5rem; background: #292d2a; color: white; font-size: 0.8rem; }
 .church-photo__status button { text-decoration: underline; }
-.photo-viewer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0.75rem; background: #191d1b; color: white; }
+.photo-viewer { position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left)); background: #191d1b; color: white; }
 .photo-viewer::backdrop { background: rgb(0 0 0 / 80%); }
-.photo-viewer[open] { display: flex; flex-direction: column; gap: 0.5rem; }
+.photo-viewer[open] { display: flex; flex-direction: column; gap: 0.5rem; overflow-y: auto; }
 .photo-viewer__toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem; }
 .photo-viewer__toolbar button { min-height: 2.75rem; border: 1px solid white; border-radius: 3px; padding: 0.5rem 0.75rem; background: #292d2a; color: white; }
 .photo-viewer__toolbar button:disabled { opacity: 0.5; }
 .photo-viewer__help, .photo-viewer__caption { margin: 0; text-align: center; font-size: 0.8rem; }
-.photo-viewer__viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.photo-viewer__viewport { position: relative; flex: 1 0 7rem; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
 .photo-viewer__viewport:active { cursor: grabbing; }
 .photo-viewer__viewport img { width: 100%; height: 100%; object-fit: contain; user-select: none; pointer-events: none; }
 .result-row .church-photo__open { min-height: 4.2rem; }
