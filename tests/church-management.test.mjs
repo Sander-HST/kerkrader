@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	buildManagedChurch,
+	findChurchDuplicateFlags,
 	hasPrimaryChurchPhoto,
 	parseChurchInput,
 	toChurchAdminView,
@@ -40,6 +41,120 @@ test("legacy seed churches keep their IDs and project as available compatibility
 	assert.equal(view.legacy, true);
 	assert.equal(view.mediaKey, legacyChurch.mediaKey);
 	assert.deepEqual(view.coordinates, legacyChurch.coordinates);
+	assert.equal(view.research.verificationStatus, "unverified");
+	assert.equal(view.research.osm, null);
+	assert.equal(view.research.sources.length, 0);
+});
+
+test("duplicate detection reports exact normalized IDs, nearby records and name collisions without merging", () => {
+	const research = {
+		verificationStatus: "verified",
+		osm: { value: { elementType: "node", elementId: "123456" }, verificationStatus: "verified" },
+		wikidataQid: { value: "Q123", verificationStatus: "verified" },
+		rijksmonumentId: { value: "12345", verificationStatus: "verified" },
+		sources: [],
+		retrievedAt: null,
+		verifiedAt: null,
+	};
+	const church = {
+		...legacyChurch,
+		id: "church-a",
+		name: "Sint Martinus Kerk",
+		location: "Kerkrade, Nederland",
+		coordinates: { lat: 50.865, lng: 6.062 },
+		management: {
+			status: "draft",
+			place: "Kerkrade",
+			country: "Nederland",
+			address: "",
+			difficulty: null,
+			tags: [],
+			photos: [],
+			primaryPhotoId: null,
+			version: 1,
+			research,
+		},
+	};
+	const duplicate = {
+		...church,
+		id: "church-b",
+		name: "Sint-Martinus Kerk",
+		coordinates: { lat: 50.86505, lng: 6.06205 },
+		management: {
+			...church.management,
+			research: {
+				...research,
+				osm: { value: { elementType: "node", elementId: "000123456" }, verificationStatus: "verified" },
+				wikidataQid: { value: "q00123", verificationStatus: "verified" },
+				rijksmonumentId: { value: "012345", verificationStatus: "verified" },
+			},
+		},
+	};
+	const flags = findChurchDuplicateFlags(church, [church, duplicate]);
+	assert.ok(flags.some((flag) => flag.kind === "exact-osm" && flag.normalizedId === "node/123456"));
+	assert.ok(flags.some((flag) => flag.kind === "exact-wikidata"));
+	assert.ok(flags.some((flag) => flag.kind === "exact-rijksmonument"));
+	assert.ok(flags.some((flag) => flag.kind === "nearby"));
+	assert.ok(flags.some((flag) => flag.kind === "name"));
+	assert.equal(church.id, "church-a");
+	assert.equal(duplicate.id, "church-b");
+});
+
+test("research metadata validates normalized identifiers, bounded sources and strict timestamps", () => {
+	const valid = parseChurchInput({
+		...draft,
+		research: {
+			verificationStatus: "verified",
+			osm: {
+				value: { elementType: "node", elementId: "123456" },
+				verificationStatus: "verified",
+			},
+			wikidataQid: {
+				value: "Q123",
+				verificationStatus: "verified",
+			},
+			rijksmonumentId: {
+				value: "12345",
+				verificationStatus: "unverified",
+			},
+			sources: [{
+				id: "osm-1",
+				kind: "osm",
+				url: "https://www.openstreetmap.org/node/123456",
+				title: "OpenStreetMap",
+				attribution: "© OpenStreetMap contributors",
+				license: "ODbL",
+				retrievedAt: "2026-12-28T06:33:45Z",
+			}],
+			retrievedAt: "2026-12-28T06:33:45Z",
+			verifiedAt: "2026-12-28T07:33:45Z",
+			fieldProvenance: {
+				name: [{
+					sourceId: "osm-1",
+					retrievedAt: "2026-12-28T06:33:45Z",
+					verifiedAt: null,
+					note: "Name copied from a labeled map feature",
+				}],
+				coordinates: [{
+					sourceId: "osm-1",
+					retrievedAt: "2026-12-28T06:33:45Z",
+					verifiedAt: null,
+					note: null,
+				}],
+			},
+		},
+	});
+	assert.equal(valid.research.wikidataQid.value, "Q123");
+	assert.equal(valid.research.fieldProvenance.name[0].sourceId, "osm-1");
+
+	for (const invalid of [
+		{ ...draft, research: { ...valid.research, osm: { value: { elementType: "node", elementId: "0" }, verificationStatus: "verified" } } },
+		{ ...draft, research: { ...valid.research, wikidataQid: { value: "123", verificationStatus: "verified" } } },
+		{ ...draft, research: { ...valid.research, retrievedAt: "December 28 2026" } },
+		{ ...draft, research: { ...valid.research, sources: Array.from({ length: 21 }, (_, index) => ({ ...valid.research.sources[0], id: `source-${index}` })) } },
+	]) {
+		assert.throws(() => parseChurchInput(invalid), { statusCode: 400 });
+	}
 });
 
 test("new churches receive opaque server IDs and are saved as disabled drafts", () => {

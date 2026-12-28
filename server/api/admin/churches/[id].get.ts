@@ -1,5 +1,5 @@
-import { getChurchById } from "../../../repositories/churches";
-import { toChurchAdminView } from "../../../utils/church-management";
+import { getChurchById, listChurches } from "../../../repositories/churches";
+import { findChurchDuplicateFlags, toChurchAdminView } from "../../../utils/church-management";
 import { requireAdmin } from "../../../utils/admin-auth";
 
 export default defineEventHandler(async (event) => {
@@ -10,5 +10,6 @@ export default defineEventHandler(async (event) => {
 	}
 	const church = await getChurchById(id, event);
 	if (!church) throw createError({ statusCode: 404, statusMessage: "Church not found." });
-	return toChurchAdminView(church);
+	const candidates = await listChurches(event);
+	return toChurchAdminView(church, findChurchDuplicateFlags(church, candidates));
 });

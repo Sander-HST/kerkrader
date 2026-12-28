@@ -49,6 +49,12 @@
 						<h2>{{ church.name }}</h2>
 						<span class="status" :class="`status--${church.status}`">{{ statusLabel(church.status) }}</span>
 					</div>
+					<p v-if="church.duplicateFlags?.length" class="church-card__duplicate" role="alert">
+						Mogelijk duplicaat: {{ church.duplicateFlags.map((flag) => duplicateLabel(flag)).join(" · ") }}
+					</p>
+					<p v-if="church.duplicateScanStatus === 'unavailable'" class="church-card__duplicate" role="alert">
+						Duplicaatcontrole niet beschikbaar; controleer handmatig.
+					</p>
 					<p>{{ church.place }}, {{ church.country }}</p>
 					<p v-if="church.tags.length">Tags: {{ church.tags.join(", ") }}</p>
 					<p class="church-card__usage">
@@ -88,6 +94,12 @@ interface AdminChurch {
 	legacy: boolean;
 	publishedChallengeCount: number;
 	lastPublishedChallengeDate: string | null;
+	duplicateFlags: Array<{
+		kind: "exact-osm" | "exact-wikidata" | "exact-rijksmonument" | "nearby" | "name";
+		churchIds: string[];
+		normalizedId?: string;
+	}>;
+	duplicateScanStatus: "available" | "unavailable";
 }
 
 interface ChurchListResponse {
@@ -124,6 +136,16 @@ function imageKey(church: AdminChurch): string {
 
 function statusLabel(value: AdminChurch["status"]): string {
 	return { draft: "Concept", available: "Beschikbaar", archived: "Gearchiveerd" }[value];
+}
+
+function duplicateLabel(flag: AdminChurch["duplicateFlags"][number]): string {
+	return {
+		"exact-osm": `exacte OSM-identiteit ${flag.normalizedId || ""}`,
+		"exact-wikidata": `exacte Wikidata-identiteit ${flag.normalizedId || ""}`,
+		"exact-rijksmonument": `exact Rijksmonument-ID ${flag.normalizedId || ""}`,
+		nearby: "nabije coördinaten",
+		name: "dezelfde genormaliseerde naam",
+	}[flag.kind];
 }
 
 async function load(nextPage = page.value) {
@@ -245,6 +267,13 @@ onMounted(() => void load(1));
 .church-card__usage {
 	color: #5e5a54;
 	font-size: 0.9rem;
+}
+
+.church-card__duplicate {
+	border-left: 3px solid #a06a00;
+	padding-left: 0.5rem;
+	color: #735100;
+	font-weight: 700;
 }
 
 .church-card a {

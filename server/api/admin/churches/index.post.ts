@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
 	await requireAdmin(event);
 	const input = parseChurchInput(await readBody(event));
 	const church = buildManagedChurch(input);
-	await createChurch(church, event);
+	const duplicateResult = await createChurch(church, event);
 	setResponseStatus(event, 201);
-	return toChurchAdminView(church);
+	return toChurchAdminView(church, duplicateResult.flags, duplicateResult.status);
 });
