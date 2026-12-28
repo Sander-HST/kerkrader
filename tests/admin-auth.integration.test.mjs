@@ -333,7 +333,12 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 	};
 	if (process.env.ADMIN_BROWSER_E2E === "true") {
 		const { chromium } = await import("@playwright/test");
-		const browser = await chromium.launch({ headless: true });
+		const browser = await chromium.launch({
+			headless: true,
+			...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+				? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+				: {}),
+		});
 		let browserChurchId;
 		const browserPhotos = [];
 		try {
@@ -345,7 +350,26 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 					"x-csrf-token": session.csrfToken,
 					"content-type": "application/json",
 				},
-				body: JSON.stringify(draft),
+				body: JSON.stringify({
+					...draft,
+					research: {
+						verificationStatus: "verified",
+						osm: null,
+						wikidataQid: { value: "Q123", verificationStatus: "verified", provenance: [{
+							sourceId: "source-1", retrievedAt: "2026-12-28T06:33:45Z", verifiedAt: "2026-12-28T06:33:45Z", note: null,
+						}] },
+						rijksmonumentId: null,
+						sources: [{
+							id: "source-1", kind: "other", url: "https://example.test/",
+							title: null, attribution: null, license: null, retrievedAt: "2026-12-28T06:33:45Z",
+						}],
+						retrievedAt: "2026-12-28T06:33:45Z",
+						verifiedAt: "2026-12-28T06:33:45Z",
+						fieldProvenance: { name: [{
+							sourceId: "source-1", retrievedAt: "2026-12-28T06:33:45Z", verifiedAt: "2026-12-28T06:33:45Z", note: null,
+						}] },
+					},
+				}),
 			});
 			assert.equal(browserChurchResponse.status, 201);
 			browserChurchId = (await browserChurchResponse.json()).id;
@@ -357,8 +381,57 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 			}]);
 			const page = await context.newPage();
 			await page.route("https://server.arcgisonline.com/**", (route) => route.abort());
+			const detailPattern = `**/api/admin/churches/${browserChurchId}`;
+			await page.route(detailPattern, async (route) => {
+				const response = await route.fetch();
+				const body = await response.json();
+				await route.fulfill({ response, json: { ...body, duplicateFlags: [], duplicateScanStatus: "unavailable" } });
+			}, { times: 1 });
 			await page.goto(`${baseURL}/admin/kerken/${browserChurchId}`);
 			await page.getByLabel("Naam", { exact: true }).waitFor();
+			const unavailableWarning = page.getByRole("alert").filter({ hasText: "Controle op duplicaten kon niet worden uitgevoerd." });
+			await unavailableWarning.waitFor();
+			assert.doesNotMatch(await unavailableWarning.innerText(), /opgeslagen/i);
+			await page.reload();
+			await page.getByLabel("Naam", { exact: true }).waitFor();
+
+			const osmType = page.getByLabel("OSM elementtype");
+			await osmType.selectOption("way");
+			assert.equal(await osmType.inputValue(), "way");
+			await osmType.selectOption("relation");
+			await page.getByLabel("Genormaliseerd OSM element-ID").fill("456");
+			assert.equal(await osmType.inputValue(), "relation");
+			await page.getByLabel("Wikidata QID").fill("Q123");
+			assert.equal(await page.getByLabel("Wikidata verificatiestatus").inputValue(), "verified");
+			await page.getByLabel("Wikidata QID").fill("Q456");
+			assert.equal(await page.getByLabel("Wikidata verificatiestatus").inputValue(), "unverified");
+			await page.getByLabel("Bron-ID").fill("new-source");
+			await page.getByLabel("Bron-ID").blur();
+			const researchSave = page.waitForResponse((response) =>
+				response.request().method() === "PUT" && response.url().endsWith(`/churches/${browserChurchId}`));
+			await page.getByRole("button", { name: "Opslaan", exact: true }).click();
+			const researchResponse = await researchSave;
+			assert.equal(researchResponse.status(), 200);
+			const research = (await researchResponse.json()).research;
+			assert.deepEqual(research.osm.value, { elementType: "relation", elementId: "456" });
+			assert.equal(research.wikidataQid.verificationStatus, "unverified");
+			assert.equal(research.wikidataQid.provenance[0].sourceId, "new-source");
+			assert.equal(research.wikidataQid.provenance[0].verifiedAt, null);
+			assert.equal(research.fieldProvenance.name[0].sourceId, "new-source");
+			page.once("dialog", (dialog) => dialog.dismiss());
+			await page.getByRole("button", { name: "Bron verwijderen" }).click();
+			assert.equal(await page.getByLabel("Bron-ID").inputValue(), "new-source");
+			page.once("dialog", (dialog) => dialog.accept());
+			await page.getByRole("button", { name: "Bron verwijderen" }).click();
+			const removalSave = page.waitForResponse((response) =>
+				response.request().method() === "PUT" && response.url().endsWith(`/churches/${browserChurchId}`));
+			await page.getByRole("button", { name: "Opslaan", exact: true }).click();
+			const removalResponse = await removalSave;
+			assert.equal(removalResponse.status(), 200);
+			const afterRemoval = (await removalResponse.json()).research;
+			assert.deepEqual(afterRemoval.sources, []);
+			assert.deepEqual(afterRemoval.wikidataQid.provenance, []);
+			assert.deepEqual(afterRemoval.fieldProvenance.name, []);
 
 			const pixels = randomFillSync(Buffer.alloc(3000 * 2000 * 3));
 			const largePhoto = await sharp(pixels, { raw: { width: 3000, height: 2000, channels: 3 } })

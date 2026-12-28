@@ -16,6 +16,7 @@ import {
 	CHURCH_PLACEHOLDER_IMAGE,
 	resolveMediaUrl,
 } from "../app/game/media.ts";
+import { projectPublicChurchSnapshot } from "../app/game/models.ts";
 
 test("reveal presentation formats authoritative distances and wraps map points", () => {
 	assert.equal(formatRevealDistance(0), "0 meter");
@@ -86,6 +87,38 @@ test("challenge dates are strict calendar dates and use an injected Amsterdam da
 	assert.throws(() => requireChallengeDate("2026-03-28", "2026-03-29"));
 	assert.equal(requireChallengeMonth("2026-12"), "2026-12");
 	assert.throws(() => requireChallengeMonth("2026-13"));
+});
+
+test("public game snapshots exclude admin research metadata and catalog-only fields", () => {
+	const snapshot = projectPublicChurchSnapshot({
+		id: "public-safe-id",
+		name: "Private catalog name",
+		location: "Private catalog location",
+		coordinates: { lat: 50.8, lng: 6.0 },
+		clue: "Public clue",
+		historicalDescription: "Reveal description",
+		mediaKey: "media/churches/example/thumbnail.webp",
+		research: {
+			verificationStatus: "verified",
+			osm: null,
+			wikidataQid: { value: "Q123", verificationStatus: "verified" },
+			rijksmonumentId: null,
+			sources: [],
+			retrievedAt: "2026-12-28T06:33:45Z",
+			verifiedAt: null,
+		},
+	});
+	assert.deepEqual(Object.keys(snapshot).sort(), [
+		"clue",
+		"historicalDescription",
+		"id",
+		"location",
+		"coordinates",
+		"mediaKey",
+		"name",
+	].sort());
+	assert.equal("research" in snapshot, false);
+	assert.equal("management" in snapshot, false);
 });
 
 test("challenge drafts require exactly five safe references and publication requires five unique churches", () => {

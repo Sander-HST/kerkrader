@@ -1,7 +1,7 @@
 import { getQuery } from "h3";
 import { getPublishedChallengeUsage } from "../../../repositories/challenges";
 import { listChurches } from "../../../repositories/churches";
-import { toChurchAdminView } from "../../../utils/church-management";
+import { findChurchDuplicateFlags, toChurchAdminView } from "../../../utils/church-management";
 import { requireAdmin } from "../../../utils/admin-auth";
 
 export default defineEventHandler(async (event) => {
@@ -21,7 +21,8 @@ export default defineEventHandler(async (event) => {
 			(typeof status !== "string" || !["draft", "available", "archived"].includes(status)))) {
 		throw createError({ statusCode: 400, statusMessage: "Invalid church filters." });
 	}
-	const churches = (await listChurches(event)).map(toChurchAdminView)
+	const records = await listChurches(event);
+	const churches = records.map((church) => toChurchAdminView(church, findChurchDuplicateFlags(church, records)))
 		.filter((church) =>
 			(!search || [church.name, church.place, church.country, church.address, ...church.tags]
 				.some((value) => value.toLocaleLowerCase().includes(search))) &&

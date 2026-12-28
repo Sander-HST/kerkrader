@@ -47,6 +47,6 @@ export default defineEventHandler(async (event) => {
 		...(archiveAsDraft ? { enabled: false } : {}),
 		management: nextManagement,
 	};
-	await updateChurch(nextChurch, view.version, event);
-	return toChurchAdminView(nextChurch);
+	const duplicateResult = await updateChurch(nextChurch, view.version, event);
+	return toChurchAdminView(nextChurch, duplicateResult.flags, duplicateResult.status);
 });

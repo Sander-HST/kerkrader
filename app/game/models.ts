@@ -3,6 +3,104 @@ export interface Coordinates {
 	lng: number;
 }
 
+export interface PublicChurchSnapshot {
+	id: string;
+	name: string;
+	location: string;
+	coordinates: Coordinates;
+	clue: string;
+	historicalDescription: string;
+	mediaKey: ChurchMediaObjectKey;
+}
+
+export function projectPublicChurchSnapshot(church: {
+	id: string;
+	name: string;
+	location: string;
+	coordinates: Coordinates;
+	clue: string;
+	historicalDescription: string;
+	mediaKey: ChurchMediaObjectKey;
+}): PublicChurchSnapshot {
+	return {
+		id: church.id,
+		name: church.name,
+		location: church.location,
+		coordinates: church.coordinates,
+		clue: church.clue,
+		historicalDescription: church.historicalDescription,
+		mediaKey: church.mediaKey,
+	};
+}
+
+export type ResearchVerificationStatus = "verified" | "unverified" | "conflicting";
+
+export type OsmElementType = "node" | "way" | "relation";
+
+export interface NormalizedOsmReference {
+	elementType: OsmElementType;
+	elementId: string;
+}
+
+export interface ResearchFieldProvenance {
+	sourceId: string;
+	retrievedAt: string;
+	verifiedAt: string | null;
+	note: string | null;
+}
+
+export type ResearchFieldName =
+	| "name"
+	| "place"
+	| "country"
+	| "address"
+	| "coordinates"
+	| "clue"
+	| "historicalDescription"
+	| "osm"
+	| "wikidata"
+	| "rijksmonument";
+
+export interface VerifiableResearchValue<T> {
+	value: T;
+	verificationStatus: ResearchVerificationStatus;
+	provenance?: ResearchFieldProvenance[];
+}
+
+export type ResearchSourceKind = "osm" | "wikidata" | "rijksmonument" | "other";
+
+export interface ChurchResearchSource {
+	id: string;
+	kind: ResearchSourceKind;
+	url: string;
+	title: string | null;
+	attribution: string | null;
+	license: string | null;
+	retrievedAt: string;
+}
+
+export interface ChurchResearchMetadata {
+	verificationStatus: ResearchVerificationStatus;
+	osm: VerifiableResearchValue<NormalizedOsmReference> | null;
+	wikidataQid: VerifiableResearchValue<string> | null;
+	rijksmonumentId: VerifiableResearchValue<string> | null;
+	sources: ChurchResearchSource[];
+	retrievedAt: string | null;
+	verifiedAt: string | null;
+	fieldProvenance?: {
+		name?: ResearchFieldProvenance[];
+		place?: ResearchFieldProvenance[];
+		country?: ResearchFieldProvenance[];
+		address?: ResearchFieldProvenance[];
+		coordinates?: ResearchFieldProvenance[];
+		clue?: ResearchFieldProvenance[];
+		historicalDescription?: ResearchFieldProvenance[];
+		osm?: ResearchFieldProvenance[];
+		wikidata?: ResearchFieldProvenance[];
+		rijksmonument?: ResearchFieldProvenance[];
+	};
+}
+
 export interface DailyChallenge {
 	id: string;
 	date: string;
