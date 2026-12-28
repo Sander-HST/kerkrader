@@ -61,7 +61,7 @@ The server stores the private catalog IDs, round state, guesses and scores in a 
 
 Google sign-in uses `openid-client` with authorization code, PKCE S256, state, and nonce. The library verifies the OIDC response and ID-token signature, issuer, audience, and expiry. The application requires the verified Google email claim and exact match against `NUXT_ADMIN_EMAILS` at sign-in and on every protected request. No OAuth tokens are persisted. H3 seals the separate `kerkrader_admin` cookie with private runtime `NUXT_APP_SECRET`; configure at least 32 random characters, preferably 32 random bytes encoded as hex. The admin cookie is HttpOnly, Secure in production, SameSite=Lax and expires within eight hours. The anonymous `kerkrader_session` cookie and game APIs remain separate.
 
-The configured production topology must continue to send `/api/*` to Lambda without caching and forward cookies, query strings, and `Origin`. The existing CloudFront API cache and origin-request policies provide those behaviors. Static `/admin` routes must resolve to their public S3 shell without server rendering or fetching private data. Production Lambda runtime variables and separate Google OAuth clients are documented in [Development](DEVELOPMENT.md); provisioning/configuring them is an infrastructure-owner follow-up, not part of this application change.
+The configured production topology must continue to send `/api/*` to Lambda without caching and forward cookies, query strings, and `Origin`. The existing CloudFront API cache and origin-request policies provide those behaviors, but the additional admin mutation headers still need forwarding. Static `/admin` routes must resolve to a public S3 shell without server rendering or fetching private data. Dynamic church detail URLs are not individually prerendered; direct navigation and refresh require an infrastructure-owner routing solution and verification. Production Lambda runtime variables and separate Google OAuth clients are documented in [Development](DEVELOPMENT.md); provisioning/configuring them is an infrastructure-owner follow-up, not part of this application change.
 
 ## Research integration API
 
@@ -153,9 +153,9 @@ These are configured deployment artifacts only. Do not infer that production is 
 ## Verified implementation snapshot
 
 - **Implemented:** API-backed local game, server-authoritative sessions and scoring, gameplay snapshots, local seed/init scripts, protected church catalog APIs and admin UI, bounded sanitized MinIO photo management, relative media keys, a separate scoped research integration API, and local integration tests.
-- **Implemented locally:** A3 date calendar, private optimistic drafts, locked published snapshots, server-authoritative game selection, and published-schedule usage counts. These counts are not player analytics.
+- **Implemented in application code:** date calendar, private optimistic drafts, locked published snapshots, server-authoritative game selection, generation, dashboard, and published-schedule usage counts. These counts are not player analytics.
 - **Incomplete:** production challenge table/IAM configuration, production Lambda S3 permissions/CloudFront header forwarding, production content, and deployment verification.
 - **Not verified:** live AWS resource provisioning, production deployment, production data, and runtime behavior after deployment.
 
-The provisional exponential score curve is capped at 1,000 per round. Five local seed records rotate deterministically by date but repeat as a small catalog.
+The provisional exponential score curve is capped at 1,000 per round. The five local seed records repeat as a small catalog.
 

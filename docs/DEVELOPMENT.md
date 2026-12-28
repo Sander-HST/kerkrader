@@ -18,7 +18,7 @@ npm ci
 git diff --exit-code -- package-lock.json
 ```
 
-The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Ensure Node 26.14.0 and npm 12.2.3 are both selected; if another npm takes precedence, correct `PATH` or install the pinned npm version.
+The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. If the selected Node distribution includes a different npm version, install the pinned npm version and ensure it takes precedence on `PATH`.
 
 ## Dependency updates and branch reconciliation
 
@@ -53,7 +53,7 @@ In Google Cloud Console, create a separate OAuth client of type **Web applicatio
 
 `NUXT_APP_SECRET`, OAuth credentials, and `NUXT_ADMIN_EMAILS` are not required to build the static shell or Lambda artifact. Authentication fails closed when the session secret or Google credentials are missing. Admin cookies are encrypted and HttpOnly, Secure in production, SameSite=Lax, limited to eight hours, and distinct from the anonymous game cookie. Mutating admin requests, including logout, require the exact configured same-origin `Origin` and the session's CSRF token.
 
-Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. The current CloudFront API origin-request policy forwards cookies, query strings, `Origin`, and `Content-Type`, but does not yet forward `X-CSRF-Token` or `X-Photo-Metadata`; add both headers before production admin mutations can work. Public static routing must continue serving `/admin` and `/admin/inloggen` as `index.html`; it must not invoke SSR or fetch private admin data. No Terraform or live AWS configuration is changed here.
+Production integration is not included in application code changes. The infrastructure owner must provide `NUXT_APP_SECRET`, `NUXT_APP_URL=https://kerkrader.nl`, both Google client variables, and `NUXT_ADMIN_EMAILS` to the Nitro Lambda at runtime using protected configuration. Keep `/api/*` routed to Lambda with caching disabled; forward cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. The current CloudFront API origin-request policy forwards cookies, query strings, `Origin`, and `Content-Type`, but does not yet forward `X-CSRF-Token` or `X-Photo-Metadata`; add both headers before production admin mutations can work. Public static routing must serve the generated admin shells, including direct navigation and refresh of `/admin/kerken/<id>` without exposing private data. Dynamic church IDs cannot all be prerendered; a suitable static fallback/rewrite and its behavior remain to be designed and verified by the infrastructure owner. No Terraform or live AWS configuration is changed here.
 
 ## Research integration service tokens
 
@@ -149,7 +149,7 @@ npm run db:init
 npm run test:db
 ```
 
-`npm test` runs the game, admin/media/challenge, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media and challenge draft/publish coverage, plus the Compose `church-media` bucket to verify local upload, public thumbnail retrieval, and persistence after an application-server restart. The test removes only its own media objects. Database integration tests create uniquely named temporary tables:
+`npm test` runs the game, admin/media/challenge, and DynamoDB test groups and therefore requires DynamoDB Local and MinIO. Admin integration tests use isolated DynamoDB tables and a temporary MinIO bucket for CRUD/media, public thumbnail retrieval, persistence after an application-server restart, and challenge draft/publish coverage; they do not restart MinIO or use the normal media bucket. Database integration tests create uniquely named temporary tables:
 
 ```powershell
 npm test
@@ -164,7 +164,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The end-to-end tests require DynamoDB Local and MinIO and start a Nuxt server on `127.0.0.1:4179`. They seed uniquely named temporary tables and delete only those tables afterward; the normal church catalog and media are untouched. The browser upload test uses mock OIDC, a temporary MinIO bucket, and a generated camera image larger than 3 MiB to verify preparation and server storage. The gameplay test blocks external map-tile requests, exercises map and coordinate guesses, checks refresh restoration and five reveals, validates the final score, and replays using the development reset. CI installs Chromium and its Linux dependencies and runs these tests in the validation job. Playwright traces are retained on failure and uploaded as a short-lived CI artifact.
+The end-to-end tests require DynamoDB Local and MinIO and start a Nuxt server on `127.0.0.1:4179`. They seed uniquely named temporary tables and delete only those tables afterward; the normal church catalog and media are untouched. The admin integration uses a mock OIDC provider, temporary tables and bucket, and a generated camera image larger than 3 MiB. It publishes through the protected API, archives a selected church, and uses a separate anonymous browser to play all five frozen rounds, refresh, and share. The gameplay test blocks external map-tile requests, exercises map and coordinate guesses, checks refresh restoration and five reveals, validates the final score, and replays using the development reset. Abrupt termination may leave temporary resources for manual cleanup. CI installs Chromium and its Linux dependencies and runs these tests in the validation job. Playwright traces are retained on failure and uploaded as a short-lived CI artifact.
 
 Lint, TypeScript, and application build:
 
