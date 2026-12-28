@@ -91,6 +91,8 @@ Player counts, completion rates, scores, per-church distances, and dropout stati
 
 Photo uploads stream through the same-origin admin API with a 3 MiB body limit. Sharp validates the actual decoded JPEG/PNG/WebP format, dimensions and pixel count, applies orientation, and re-encodes metadata-free WebP original and thumbnail buffers before any S3 write. Each image gets a fresh opaque UUID prefix. The API accepts no object key from the browser; it writes only its generated `PutObject` keys. Failed partial writes or conditional catalog commits are rolled back using `DeleteObject`. Photo removal only updates DynamoDB metadata; existing objects are retained to preserve session references. There is no presigned upload, raw-object staging, public raw upload, or browser-to-S3 CORS.
 
+The Nitro AWS Lambda adapter receives API Gateway v2 base64 bodies. A supported Nitro runtime plugin restores those bodies to an exact `Buffer` before `localCall`; protected handlers read the bounded raw body through H3 rather than a Node stream iterator. The actual packaged Lambda upload regression verifies a 3 MiB synthetic body and stored WebP outputs.
+
 Terraform scopes Lambda's `s3:PutObject` and `s3:DeleteObject` permissions to the media bucket's `media/churches/*` keys. The bucket remains private with CloudFront OAC reads. Production uses Lambda IAM and `NUXT_MEDIA_BUCKET`, without static S3 credentials or an endpoint. This configuration has not been verified by a production deployment.
 
 ## Runtime configuration

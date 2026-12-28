@@ -43,10 +43,10 @@ jobs:
                   if-no-files-found: ignore
                   retention-days: 7
             - run: npm run build
-            - run: npm run build:lambda
             - run: npm run generate:static
               env:
                   NUXT_APP_SECRET: kerkrader-private-build-marker-41
+            - run: npm run build:lambda
             - run: node --test tests/cloudfront-pretty-urls.test.mjs tests/static-admin-deep-link.test.mjs
             - name: Package Lambda verification archive
               run: |
