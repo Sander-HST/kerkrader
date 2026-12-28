@@ -167,6 +167,7 @@ data "aws_iam_policy_document" "github_deploy" {
       "lambda:GetFunctionConcurrency",
       "lambda:GetFunctionConfiguration",
       "lambda:GetPolicy",
+      "lambda:ListTags",
       "lambda:ListVersionsByFunction",
       "lambda:PutFunctionConcurrency",
       "lambda:RemovePermission",

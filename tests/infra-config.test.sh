@@ -168,6 +168,7 @@ assert_statement_contains "ManageLambdaAlarm" '"cloudwatch:ListTagsForResource"'
 assert_statement_contains "ManageLambdaAlarm" 'alarm:${local.name_prefix}-lambda-errors'
 
 assert_statement_contains "ManageLambda" '"lambda:DeleteFunctionConcurrency"'
+assert_statement_contains "ManageLambda" '"lambda:ListTags"'
 assert_statement_contains "ManageLambda" '"lambda:ListVersionsByFunction"'
 assert_statement_contains "ManageLambda" 'function:${local.name_prefix}-nitro'
 assert_statement_not_contains "ManageLambda" '"lambda:List*"'
