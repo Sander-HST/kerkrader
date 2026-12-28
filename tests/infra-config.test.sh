@@ -133,6 +133,15 @@ assert_contains "$root/infra/lambda.tf" 'reserved_concurrent_executions = var.la
 assert_contains "$variables" 'variable "media_cleanup_reserved_concurrency"'
 assert_contains "$root/infra/lambda.tf" 'reserved_concurrent_executions = var.media_cleanup_reserved_concurrency'
 assert_contains "$root/infra/terraform.tfvars.example" 'lambda_reserved_concurrency      = -1'
+assert_contains "$root/infra/terraform.tfvars.example" 'media_cleanup_reserved_concurrency = -1'
+for variable in lambda_reserved_concurrency media_cleanup_reserved_concurrency; do
+  awk -v variable="$variable" '
+    $0 == "variable \"" variable "\" {" { in_variable = 1; next }
+    in_variable && /^}/ { exit !found }
+    in_variable && $0 ~ /default[[:space:]]*=[[:space:]]*-1/ { found = 1 }
+    END { if (!found) exit 1 }
+  ' "$variables"
+done
 
 assert_statement_contains "DiscoverAndCreateResources" '"route53:ListHostedZones"'
 assert_statement_contains "DiscoverAndCreateResources" 'resources = ["*"]'
