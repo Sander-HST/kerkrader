@@ -53,6 +53,11 @@ output "sessions_table_name" {
   value       = aws_dynamodb_table.sessions.name
 }
 
+output "challenges_table_name" {
+  description = "Private daily challenge table containing draft and published history."
+  value       = aws_dynamodb_table.challenges.name
+}
+
 output "research_integrations_table_name" {
   description = "Private research service token, rate-limit, idempotency, and audit table."
   value       = aws_dynamodb_table.research_integrations.name

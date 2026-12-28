@@ -22,5 +22,5 @@ Admin routes are public prerendered shells. OAuth callbacks, session checks, log
 ## Consequences
 
 - Local and production OAuth clients must register exact callbacks `http://localhost:3000/api/auth/callback` and `https://kerkrader.nl/api/auth/callback`, respectively.
-- The infrastructure owner must provide stable server-only runtime values for the app secret, Google client credentials, canonical app URL, and admin allowlist, and preserve no-cache API routing with cookie/query/origin forwarding.
-- `NUXT_APP_SECRET` is a deliberate deviation from the original `NUXT_SESSION_PASSWORD` request. Terraform, live AWS resources, and deployment configuration are not modified by this decision.
+- Production references an operator-populated Secrets Manager secret for the stable session secret, Google client credentials, and allowlist. Values are fetched only for admin authentication and cached for at most five minutes; failed refreshes fail closed. Terraform and deployment artifacts contain only the non-secret reference. The canonical HTTPS origin is configured separately. See [Deployment](../DEPLOYMENT.md) for bootstrap and rotation.
+- `NUXT_APP_SECRET` is a deliberate deviation from the original `NUXT_SESSION_PASSWORD` request. Live AWS resources and Google configuration require separate operator authorization.

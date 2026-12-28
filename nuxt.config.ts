@@ -80,7 +80,7 @@ export default defineNuxtConfig({
 		},
 		prerender: {
 			ignore: ["/api/"],
-			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen", "/admin/uitdagingen"],
+			routes: ["/", "/raad", "/resultaat", "/admin", "/admin/inloggen", "/admin/uitdagingen", "/admin/kerken", "/admin/kerken/nieuw"],
 		},
 	},
 });

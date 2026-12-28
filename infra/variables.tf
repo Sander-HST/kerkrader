@@ -31,7 +31,23 @@ variable "lambda_reserved_concurrency" {
 variable "lambda_timeout_seconds" {
   description = "Maximum Lambda execution duration."
   type        = number
-  default     = 15
+  default     = 29
+
+  validation {
+    condition     = var.lambda_timeout_seconds >= 1 && var.lambda_timeout_seconds <= 29
+    error_message = "The Lambda timeout must be between 1 and 29 seconds to stay within the HTTP API integration timeout."
+  }
+}
+
+variable "lambda_memory_size" {
+  description = "Memory allocated to the Nitro Lambda, including bounded image processing."
+  type        = number
+  default     = 512
+
+  validation {
+    condition     = var.lambda_memory_size >= 128 && var.lambda_memory_size <= 10240
+    error_message = "Lambda memory must be between 128 MB and 10240 MB."
+  }
 }
 
 variable "api_throttling_burst_limit" {
@@ -68,6 +84,24 @@ variable "dynamodb_sessions_table_name" {
   description = "Name of the authoritative game session table."
   type        = string
   default     = "game-sessions"
+}
+
+variable "dynamodb_challenges_table_name" {
+  description = "Name of the private daily challenge table."
+  type        = string
+  default     = "daily-challenges"
+}
+
+variable "dynamodb_challenges_point_in_time_recovery_enabled" {
+  description = "Enable DynamoDB point-in-time recovery for persisted daily challenge history."
+  type        = bool
+  default     = false
+}
+
+variable "admin_secret_name" {
+  description = "Name of the pre-created Secrets Manager secret holding the admin session password."
+  type        = string
+  default     = "kerkrader/production/admin-session"
 }
 
 variable "dynamodb_research_integrations_table_name" {

@@ -64,7 +64,7 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Deliverables:** static Dutch admin shell and sign-in page; Google OIDC authorization-code flow with PKCE, state, and nonce; encrypted, separate admin session; exact verified-email allowlist; centralized API authorization and CSRF checks.
 - **Acceptance criteria:** only verified allowlisted identities can establish a session; every protected request checks the current allowlist; session tampering/expiry and cross-origin mutations are denied; public static assets contain no private admin data.
 - **Dependencies:** none for application implementation. Production runtime configuration remains an infrastructure-owner follow-up.
-- **Status:** A1 application foundation is implemented and locally tested. Production Google credentials, allowlist, app secret, and Lambda runtime configuration are not provisioned or deployment-verified.
+- **Status:** A1 application foundation and a secret-store-backed Lambda configuration are present in code. Production Google credentials, allowlist, app secret, and deployment remain unverified.
 
 ## 9. Admin church management
 
@@ -72,7 +72,7 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Deliverables:** authorized CRUD/search/filter/archive APIs; a Dutch responsive catalog UI with map and manual coordinates; draft/available/archived states; multiple sanitized, attributed WebP photos with primary selection and ordering; stable legacy seed compatibility; protection for active game snapshots.
 - **Acceptance criteria:** mutations require server authorization and CSRF; new available records have valid coordinates and credited primary images; uploads are bounded and re-encoded before private-bucket storage; public gameplay retains its safe projections and archived records remain in existing games.
 - **Dependencies:** A1 is merged. Daily challenge publication/scheduling, usage analytics, and production S3/CloudFront permission changes remain outside this milestone.
-- **Status:** A2 application stages are implemented and covered by local DynamoDB/MinIO integration tests. Production Lambda S3 permissions and CloudFront header forwarding remain infrastructure-owner prerequisites; no production deployment is verified.
+- **Status:** A2 application stages and scoped Lambda S3 permissions and CloudFront header forwarding are configured in code. A supported Nitro runtime plugin restores API Gateway v2 base64 bodies for authenticated photo uploads, and the actual Lambda archive passes the 3 MiB synthetic upload/Sharp smoke test. No production deployment is verified.
 
 ## 10. Netherlands vector tile foundation
 
@@ -87,8 +87,8 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 - **Objective:** let the administrator compose, preview, and publish one immutable shared five-round challenge for a current or future Amsterdam date.
 - **Deliverables:** protected date calendar and editor; ordered unique church/photo selections; optimistic draft and atomic publish operations; private frozen snapshots used by daily/start/resume/guess; schedule-based church usage metadata; local table setup and documented production table permissions.
 - **Acceptance criteria:** malformed or stale writes and ineligible churches cannot publish; public responses expose only stable safe round prompts; published snapshots survive catalog changes; admin preview does not create a game session.
-- **Dependencies:** merged A1 and A2; production table/IAM configuration is an infrastructure-owner follow-up.
-- **Status:** application implementation and focused tests are present. The production `daily-challenges` table, scoped Lambda permissions, production content, and deployment remain unverified.
+- **Dependencies:** merged A1 and A2; production provisioning, IAM bootstrap and reviewed content require operator action.
+- **Status:** application implementation, challenge table and scoped Lambda permissions are configured in code. Production provisioning, content, and deployment remain unverified.
 
 ## 12. Challenge generation
 

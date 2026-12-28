@@ -7,7 +7,7 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 | Route | Current behavior |
 | --- | --- |
 | `GET /api/health` | Returns a basic application health response. |
-| `GET /api/health/database` | Checks whether the configured DynamoDB table can be described; returns an error if it is unavailable. |
+| `GET /api/health/database` | Checks that the configured churches and challenges tables can be described and are active; returns 503 otherwise. |
 | `GET /api/daily` | Returns Amsterdam-day challenge metadata and safe prompts. |
 | `POST /api/game/start` | Starts or resumes an anonymous session. |
 | `GET /api/game` | Restores the current safe session and prompt. |
@@ -33,7 +33,9 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 
 The API-backed provider uses an HttpOnly session cookie; unrevealed answers remain server-side.
 
-Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It checks the encrypted admin cookie and the live email allowlist on each request and rejects cross-origin mutations. Admin sessions use the separate `kerkrader_admin` cookie and never reuse the game session or persist OIDC tokens. See [Development](../docs/DEVELOPMENT.md) for the OIDC dependency choice, environment variables, Google Cloud setup, and production forwarding requirements.
+Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It checks the encrypted admin cookie and the configured email allowlist on each request and rejects cross-origin mutations. Admin sessions use the separate `kerkrader_admin` cookie and never reuse the game session or persist OIDC tokens. See [Development](../docs/DEVELOPMENT.md) for the OIDC dependency choice, environment variables, Google Cloud setup, and production forwarding requirements.
+
+When `NUXT_ADMIN_SECRET_ID` is set, admin and sign-in requests load the configured Secrets Manager `SecretString` JSON with `NUXT_APP_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET`, and `NUXT_ADMIN_EMAILS`. `NUXT_APP_URL` remains a separate environment setting. Values are cached for at most five minutes; failed refreshes fail closed, and rotating the session secret invalidates existing admin sessions. Without a secret ID, local environment configuration remains supported.
 
 ## Data access
 
@@ -44,6 +46,10 @@ The database endpoint, region, local-mode flag, and table name come from Nuxt ru
 Church records store media as relative `media/churches/{opaque-uuid}/original.webp` and `thumbnail.webp` object keys, not absolute image URLs. `repositories/churches.ts` stores server-only management fields under `management`; admin handlers expose them only after `requireAdmin(event)`. The public game uses explicit prompt/reveal projections. Game sessions store a gameplay-only church snapshot to preserve active rounds across catalog edits and archival, without copying admin photo metadata.
 
 `utils/church-photo-processing.ts` restricts uploads to bounded JPEG/PNG/WebP input, verifies decoded format and dimensions with Sharp, re-encodes WebP original/thumbnail buffers, and strips image metadata before storage. `utils/church-media-storage.ts` shares an AWS SDK S3 client at module scope. Local mode uses the MinIO endpoint and development-only credentials; production must use the Lambda IAM role. The API accepts no object keys from clients and does not store raw uploads. Manual uploads retain their existing compensating cleanup behavior.
+
+The supported Nitro plugin `server/plugins/aws-lambda-binary.ts` restores API Gateway v2 base64 bodies to exact `Buffer` data before Nitro's local Lambda call. The photo handler reads that raw body with H3 and still enforces the 3 MiB limit.
+
+Terraform configures the Lambda role for `s3:PutObject` and `s3:DeleteObject` on `media/churches/*` in the private media bucket. Deployment must forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached CloudFront `/api/*` behavior, along with `Content-Type`, cookies, query strings, and `Origin`. The upload is same-origin, so no MinIO/S3 browser CORS is required. Do not log request bodies, the photo metadata header, credentials, or object keys.
 
 Remote research imports accept only HTTPS Wikimedia Commons file and image URLs. DNS is resolved to and pinned to vetted public IPv4 addresses for each request; redirects, credentials, non-identity encodings, oversized responses, unsupported image formats and unverified or unsupported licenses are rejected. The Commons API must confirm the image URL, source page, author, and CC BY 4.0, CC BY-SA 4.0, or CC0 1.0 terms. The server downloads no more than 3 MiB and processes the bytes through the same Sharp and S3 media pipeline. Imported photos remain pending human review; the admin photo editor exposes source/license links and approval/rejection actions, and a pending/rejected primary photo cannot be published.
 

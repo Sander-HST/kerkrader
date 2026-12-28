@@ -10,21 +10,22 @@ data "aws_iam_policy_document" "lambda_assume_role" {
 }
 
 resource "aws_iam_role" "lambda" {
-  name               = "${local.name_prefix}-lambda"
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+  name                 = "${local.name_prefix}-lambda"
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume_role.json
+  permissions_boundary = aws_iam_policy.lambda_runtime_boundary.arn
 }
 
 data "aws_iam_policy_document" "lambda_runtime" {
   statement {
     sid       = "WriteFunctionLogs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.lambda.arn}:*"]
+    resources = ["${local.lambda_log_group_arn}:*"]
   }
 
   statement {
     sid       = "AccessChurchesTable"
-    actions   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
-    resources = [aws_dynamodb_table.churches.arn]
+    actions   = ["dynamodb:ConditionCheckItem", "dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
+    resources = [local.dynamodb_churches_table_arn]
   }
 
   statement {
@@ -34,31 +35,50 @@ data "aws_iam_policy_document" "lambda_runtime" {
   }
 
   statement {
-    sid       = "ManageMediaCleanupRecords"
-    actions   = ["dynamodb:PutItem"]
-    resources = [aws_dynamodb_table.media_cleanups.arn]
+    sid       = "AccessGameSessionsTable"
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+    resources = [local.dynamodb_sessions_table_arn]
   }
 
   statement {
-    sid     = "TransactResearchDraftWrites"
-    actions = ["dynamodb:TransactWriteItems"]
-    resources = [
-      aws_dynamodb_table.churches.arn,
-      aws_dynamodb_table.research_integrations.arn,
-      aws_dynamodb_table.media_cleanups.arn,
-    ]
+    sid       = "AccessMediaCleanupRecords"
+    actions   = ["dynamodb:DeleteItem", "dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.media_cleanups.arn]
   }
 
   statement {
     sid       = "WriteChurchMedia"
     actions   = ["s3:DeleteObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.media.arn}/media/churches/*"]
+    resources = ["arn:aws:s3:::${local.media_bucket}/media/churches/*"]
   }
 
   statement {
-    sid       = "AccessGameSessionsTable"
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
-    resources = [aws_dynamodb_table.sessions.arn]
+    sid = "AccessDailyChallengesTable"
+    actions = [
+      "dynamodb:ConditionCheckItem",
+      "dynamodb:DescribeTable",
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:Scan",
+    ]
+    resources = [local.dynamodb_challenges_table_arn]
+  }
+
+  statement {
+    sid       = "AccessAdminSessionSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [data.aws_secretsmanager_secret.admin_session.arn]
+  }
+
+}
+
+resource "aws_iam_policy" "lambda_runtime_boundary" {
+  name        = "${local.name_prefix}-lambda-runtime-boundary"
+  description = "Maximum permissions for the Kerkrader Nitro Lambda execution role."
+  policy      = data.aws_iam_policy_document.lambda_runtime.json
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
@@ -143,10 +163,36 @@ data "aws_iam_policy_document" "github_deploy" {
       "dynamodb:UpdateTimeToLive",
     ]
     resources = [
-      aws_dynamodb_table.churches.arn,
-      aws_dynamodb_table.sessions.arn,
+      local.dynamodb_churches_table_arn,
+      local.dynamodb_sessions_table_arn,
+      local.dynamodb_challenges_table_arn,
       aws_dynamodb_table.research_integrations.arn,
+      aws_dynamodb_table.media_cleanups.arn,
     ]
+  }
+
+  statement {
+    sid       = "ReadAdminSessionSecretMetadata"
+    actions   = ["secretsmanager:DescribeSecret"]
+    resources = [data.aws_secretsmanager_secret.admin_session.arn]
+  }
+
+  statement {
+    sid       = "ManageChallengePointInTimeRecovery"
+    actions   = ["dynamodb:UpdateContinuousBackups"]
+    resources = [local.dynamodb_challenges_table_arn]
+  }
+
+  statement {
+    sid       = "ManageResearchPointInTimeRecovery"
+    actions   = ["dynamodb:UpdateContinuousBackups"]
+    resources = [aws_dynamodb_table.research_integrations.arn]
+  }
+
+  statement {
+    sid       = "ManageMediaCleanupPointInTimeRecovery"
+    actions   = ["dynamodb:UpdateContinuousBackups"]
+    resources = [aws_dynamodb_table.media_cleanups.arn]
   }
 
   statement {
@@ -194,19 +240,15 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
-    sid = "ManageLambdaExecutionRole"
-    actions = [
-      "iam:CreateRole",
-      "iam:DeleteRole",
-      "iam:DeleteRolePolicy",
-      "iam:GetRole",
-      "iam:GetRolePolicy",
-      "iam:PutRolePolicy",
-      "iam:TagRole",
-      "iam:UntagRole",
-      "iam:UpdateAssumeRolePolicy",
-    ]
+    sid       = "ReadLambdaExecutionRole"
+    actions   = ["iam:GetRole", "iam:GetRolePolicy"]
     resources = [aws_iam_role.lambda.arn]
+  }
+
+  statement {
+    sid       = "ReadLambdaExecutionBoundary"
+    actions   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
+    resources = [aws_iam_policy.lambda_runtime_boundary.arn]
   }
 
   statement {

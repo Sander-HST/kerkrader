@@ -26,18 +26,7 @@ resource "aws_cloudfront_function" "pretty_urls" {
   name    = "${local.name_prefix}-pretty-urls"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = <<-JS
-		function handler(event) {
-			var request = event.request;
-			var uri = request.uri;
-			if (uri === "/") {
-				request.uri = "/index.html";
-			} else if (!uri.split("/").pop().includes(".")) {
-				request.uri = uri.replace(/\/$/, "") + "/index.html";
-			}
-			return request;
-		}
-	JS
+  code    = file("${path.module}/cloudfront-pretty-urls.js")
 }
 
 resource "aws_cloudfront_cache_policy" "static" {
@@ -210,6 +199,8 @@ resource "aws_cloudfront_origin_request_policy" "api" {
         "X-Forwarded-For",
         "X-Forwarded-Host",
         "X-Forwarded-Proto",
+        "X-CSRF-Token",
+        "X-Photo-Metadata",
       ]
     }
   }

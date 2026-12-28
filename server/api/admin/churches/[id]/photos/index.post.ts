@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getRequestHeader, getRouterParam, getQuery } from "h3";
+import { getRequestHeader, getRouterParam, getQuery, readRawBody } from "h3";
 import type { H3Event } from "h3";
 import type { Church, ChurchManagementRecord, ManagedChurch } from "../../../../../repositories/churches";
 import { getChurchById, updateChurch } from "../../../../../repositories/churches";
@@ -41,20 +41,16 @@ async function readBoundedImage(event: H3Event): Promise<Buffer> {
 			throw createError({ statusCode: 413, statusMessage: "De foto is groter dan 3 MiB." });
 		}
 	}
-	const chunks: Buffer[] = [];
-	let length = 0;
-	for await (const chunk of event.node.req) {
-		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		length += buffer.length;
-		if (length > MAX_CHURCH_PHOTO_UPLOAD_BYTES) {
-			throw createError({ statusCode: 413, statusMessage: "De foto is groter dan 3 MiB." });
-		}
-		chunks.push(buffer);
+	const input = await readRawBody(event, false);
+	const buffer = input ? Buffer.from(input) : Buffer.alloc(0);
+	const length = buffer.length;
+	if (length > MAX_CHURCH_PHOTO_UPLOAD_BYTES) {
+		throw createError({ statusCode: 413, statusMessage: "De foto is groter dan 3 MiB." });
 	}
 	if (length === 0 || (lengthHeader !== undefined && Number(lengthHeader) !== length)) {
 		throw createError({ statusCode: 400, statusMessage: "De upload is leeg of onvolledig." });
 	}
-	return Buffer.concat(chunks, length);
+	return buffer;
 }
 
 function managementFor(church: Church): ChurchManagementRecord {
