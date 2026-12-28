@@ -17,6 +17,42 @@ import {
 	resolveMediaUrl,
 } from "../app/game/media.ts";
 import { projectPublicChurchSnapshot } from "../app/game/models.ts";
+import { completedRounds, createShareText, resultStatistics } from "../app/game/resultPresentation.ts";
+
+test("completed results pair saved guesses and rank authoritative scores and distances", () => {
+	const rounds = [10, 4, 4, 0, 100].map((distanceKm, index) => ({
+		churchId: `private-${index}`,
+		churchName: `Secret church ${index}`,
+		location: "Secret place",
+		correctCoordinates: { lat: 51, lng: 4 },
+		distanceKm,
+		score: index === 3 ? 700 : 900,
+		historicalDescription: "Secret history",
+	}));
+	const result = { challengeDate: "2026-03-29", totalScore: 4321, maxScore: 5000, rounds };
+	const session = {
+		state: "completed",
+		challengeDate: result.challengeDate,
+		rounds: rounds.map((round, index) => ({
+			churchId: round.churchId,
+			guess: { coordinates: { lat: 52 + index, lng: 5 }, submittedAt: "private-token" },
+		})),
+	};
+	assert.deepEqual(resultStatistics(rounds), { meanDistance: 23.6, bestIndex: 1 });
+	assert.equal(resultStatistics([]), null);
+	assert.equal(completedRounds(result, session).length, 5);
+	assert.deepEqual(completedRounds(result, session)[2].guess, { lat: 54, lng: 5 });
+	assert.deepEqual(completedRounds(result, { ...session, state: "guessing" }), []);
+	assert.deepEqual(completedRounds(result, { ...session, challengeDate: "2026-03-30" }), []);
+	assert.deepEqual(completedRounds(result, { ...session, rounds: session.rounds.slice(1) }), []);
+	assert.deepEqual(completedRounds(result, { ...session, rounds: session.rounds.map((round, index) => index ? round : { ...round, guess: null }) }), []);
+	const text = createShareText(result);
+	assert.match(text, /2026-03-29/);
+	assert.match(text, /4\.321 \/ 5\.000/);
+	assert.equal((text.match(/🟩|🟨|🟧/gu) || []).length, 5);
+	assert.match(text, /https:\/\/kerkrader\.nl$/);
+	for (const secret of ["private-", "Secret", "51", "private-token"]) assert.equal(text.includes(secret), false);
+});
 
 test("reveal presentation formats authoritative distances and wraps map points", () => {
 	assert.equal(formatRevealDistance(0), "0 meter");
