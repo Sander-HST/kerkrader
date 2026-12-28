@@ -183,13 +183,19 @@ Run the cartography fixture, style, manifest, and range-server checks with `npm 
 
 **Acceptance evidence still required:** the national archive was not present in this runner, so the gameplay integration could not be tested against it. The maintainer reports successful national archive validation and local range access. Desktop/mobile screenshots at country, town and building zoom, visual checks in Amsterdam, rural Friesland, the islands and Limburg, actual game network inspection, and cold/warm timing, byte/request counts, frame timing and memory measurements remain unverified. Repeat with desktop and mobile emulation and network throttling; report real midrange phone results separately if hardware is available. The synthetic and missing-data tests are not a substitute for these checks.
 
-## Game map integration
+## Gameplay map
 
-The game retains Leaflet and Esri World Imagery as its default and fallback. Set `NUXT_PUBLIC_GAME_MAP_MODE=custom` and either `NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL` (the active `active.json` pointer, preferred) or `NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` (a direct PMTiles URL) to opt into the lazy-loaded MapLibre/PMTiles renderer. The active pointer and version manifest are checked against the supported manifest and tile-schema versions before the archive URL is used. Missing, invalid, offline, or failed manifest/archive requests and renderer initialization failures return to the satellite map with Dutch status feedback. Both modes use the same `GameMap` props and guess event.
+The historical PMTiles map is the sole game renderer. For local gameplay, start the range server from the [local range instructions](#windows-powershell-validate-and-serve) and use the direct development URL already set in `.env.example`:
+
+```sh
+NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL=http://127.0.0.1:8088/netherlands.pmtiles npm run dev
+```
+
+In production the game reads the active pointer at `/maps/manifests/active.json`. The optional `NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL` overrides that URL for a separately hosted map origin. The active pointer and immutable version manifest are checked for supported manifest and tile-schema versions before resolving the archive path. Archive, manifest, network, and renderer errors display Dutch retry feedback; the coordinate-entry alternative remains available and no alternate map is selected.
 
 `NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL` is optional and must be an operator-approved, self-hosted MapLibre glyph range URL such as `https://maps.example.test/fonts/{fontstack}/{range}.pbf`. No external glyph service is selected by default. When unset, symbol-label layers are omitted and the map still renders; when glyph requests fail, text-label layers and their controls are disabled while the base map and non-text hints remain available. Noto Serif is distributed under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/); operators hosting glyphs must provide the corresponding licensed font data and attribution.
 
-MapLibre is imported only for the configured custom mode. It is created once per mounted game map, kept through guess/reveal/round changes, and removed on unmount. Reveal coordinates are rendered only from the already-authorized result prop. The five hint groups reuse the playground style groups and update existing layer visibility without changing the viewport. The custom mode intentionally has no national tile bounds so islands and border locations remain reachable; its native source zoom may overzoom.
+MapLibre is imported lazily for gameplay. It is created once per mounted game map, kept through guess/reveal/round changes, and removed on unmount. Reveal coordinates are rendered only from the already-authorized result prop. The five hint groups reuse the playground style groups and update existing layer visibility without changing the viewport. The game map intentionally has no national tile bounds so islands and border locations remain reachable; its native source zoom may overzoom. Leaflet remains installed for the separate admin church-location editor.
 
 The local national archive and real-device/performance acceptance checks are maintainer-owned. The repository's automated PMTiles tests use generated representative vector-tile fixtures and do not claim national archive coverage or device performance.
 

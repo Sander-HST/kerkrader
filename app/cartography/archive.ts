@@ -51,7 +51,8 @@ export async function resolveArchiveUrl(
 		return archiveUrl;
 	}
 
-	const pointerResponse = await manifestRequest(manifestUrl, "no-store", request);
+	const activeUrl = new URL(manifestUrl, globalThis.location?.href ?? "http://localhost/");
+	const pointerResponse = await manifestRequest(activeUrl.href, "no-store", request);
 	if (!pointerResponse.ok) throw new Error(`Actieve kaartmanifest niet bereikbaar (${pointerResponse.status}).`);
 	const pointer = await pointerResponse.json() as ActiveArchivePointer;
 	if (pointer.schema_version !== 1 || !pointer.version || !pointer.manifest
@@ -60,7 +61,6 @@ export async function resolveArchiveUrl(
 		throw new Error("De actieve kaartmanifest heeft een onbekende versie of is ongeldig.");
 	}
 
-	const activeUrl = new URL(manifestUrl);
 	const versionManifestAddress = new URL(pointer.manifest, activeUrl);
 	if (versionManifestAddress.origin !== activeUrl.origin) {
 		throw new Error("De kaartmanifest verwijst naar een andere kaartserver.");

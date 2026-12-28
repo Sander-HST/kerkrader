@@ -2,7 +2,7 @@
 
 ## Project
 
-Kerkrader.nl is a Dutch-language daily church-geography guessing game. Players use a clue and church image to guess a location on a satellite map, reveal the answer, and compare distance-based points. Local gameplay uses seeded data and the Nitro API; see [Product](docs/PRODUCT.md) for scope and status.
+Kerkrader.nl is a Dutch-language daily church-geography guessing game. Players use a clue and church image to guess a location on Kerkrader's historical Netherlands map, reveal the answer, and compare distance-based points. Local gameplay uses seeded data and the Nitro API; see [Product](docs/PRODUCT.md) for scope and status.
 
 ## Stack and structure
 

@@ -48,6 +48,13 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await expect(map.locator(".maplibregl-ctrl-attrib")).toContainText("OpenStreetMap");
 	expect(ranges.length).toBeGreaterThan(0);
 	expect(fulfilledStatuses.every((status) => status === 206)).toBe(true);
+	const initialRangeCount = ranges.length;
+	await page.getByLabel("Gemeentegrenzen").check();
+	await page.getByLabel("Kerken benadrukken").check();
+	await expect(page.getByLabel("Gemeentegrenzen")).toBeChecked();
+	await expect(page.getByLabel("Kerken benadrukken")).toBeChecked();
+	expect(ranges).toHaveLength(initialRangeCount);
+	await expect(map.locator(".maplibregl-canvas")).toHaveCount(1);
 
 	const mapCanvas = await map.locator(".maplibregl-canvas").evaluateHandle((element) => element);
 	for (let round = 1; round <= 5; round++) {
@@ -76,4 +83,30 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await page.getByRole("button", { name: "Bekijk je resultaat" }).click();
 	await expect(page).toHaveURL(/\/resultaat$/);
 	await expect(page.locator(".result-row")).toHaveCount(5);
+});
+
+test("archive errors show retry while coordinate entry remains usable", async ({ page }) => {
+	await page.route("http://127.0.0.1:8088/netherlands.pmtiles", (route) =>
+		route.fulfill({
+			status: 503,
+			contentType: "text/plain",
+			headers: { "access-control-allow-origin": "*" },
+			body: "Archive unavailable",
+		}),
+	);
+	await page.goto("/raad");
+	await expect(page.getByRole("alert")).toContainText("De historische kaart of de kaarttegels konden niet worden geladen", { timeout: 30_000 });
+	const retry = page.getByRole("button", { name: "Kaart opnieuw proberen" });
+	await expect(retry).toBeVisible();
+	await retry.click();
+	await expect(page.getByRole("alert")).toContainText("De historische kaart of de kaarttegels konden niet worden geladen");
+
+	await page.getByText("Marker plaatsen met coördinaten").click();
+	await page.getByLabel("Breedtegraad").fill("52");
+	await page.getByLabel("Lengtegraad").fill("5");
+	await page.getByRole("button", { name: "Plaats marker" }).click();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	expect(JSON.parse(await page.evaluate(() =>
+		localStorage.getItem("kerkrader.daily-draft.v2"),
+	)).coordinates).toEqual({ lat: 52, lng: 5 });
 });

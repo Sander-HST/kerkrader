@@ -1,83 +1,20 @@
 <template>
 	<div class="game-map" :class="{ 'game-map--locked': !allowGuess || reveal }">
 		<div ref="mapCanvas" class="game-map__canvas">
-			<div v-if="renderer === 'custom'" ref="customCanvas" class="game-map__custom" />
-			<ClientOnly v-else>
-				<LMap
-					:center="mapCenter"
-					:zoom="mapZoom"
-					:min-zoom="0"
-					:max-zoom="19"
-					:options="{
-						scrollWheelZoom: true,
-						doubleClickZoom: true,
-						touchZoom: true,
-						zoomControl: true,
-						keyboard: true,
-						zoomAnimation: true,
-						fadeAnimation: true,
-						markerZoomAnimation: true,
-					}"
-					@click="handleMapClick"
-					@ready="handleMapReady"
-				>
-					<LTileLayer
-						:url="tileUrl"
-						:attribution="attribution"
-						layer-type="base"
-						name="Esri World Imagery"
-						:options="{
-							updateWhenZooming: false,
-							updateWhenIdle: true,
-							keepBuffer: 2,
-							errorTileUrl,
-						}"
-					/>
-					<LMarker
-						v-if="guess"
-						:lat-lng="guessPosition"
-						:z-index-offset="1000"
-					>
-						<LIcon
-							:icon-url="guessPinUrl"
-							:icon-size="[38, 50]"
-							:icon-anchor="[19, 48]"
-							:class-name="coincident ? 'game-map__guess-pin game-map__guess-pin--coincident' : 'game-map__guess-pin'"
-						/>
-					</LMarker>
-					<template v-if="reveal && result">
-						<LMarker
-							:lat-lng="[result.correctCoordinates.lat, result.correctCoordinates.lng]"
-							:z-index-offset="900"
-						>
-							<LIcon
-								:icon-url="answerPinUrl"
-								:icon-size="[38, 50]"
-								:icon-anchor="[19, 48]"
-								class-name="game-map__answer-pin"
-							/>
-						</LMarker>
-						<LPolyline
-							v-if="guess"
-							:lat-lngs="revealLine"
-							color="#fff9eb"
-							:weight="5"
-							dash-array="7 8"
-							:class-name="animateReveal ? 'game-map__reveal-line game-map__reveal-line--animated' : 'game-map__reveal-line'"
-						>
-							<LTooltip :options="{ permanent: true, direction: 'top', offset: [0, result.distanceKm < 1 ? -56 : -12], className: 'game-map__distance' }">
-								{{ formatRevealDistance(result.distanceKm) }}
-							</LTooltip>
-						</LPolyline>
-					</template>
-				</LMap>
+			<ClientOnly>
+				<div ref="customCanvas" class="game-map__custom" />
 				<template #fallback>
-					<div class="game-map__fallback" role="status">Satellietkaart laden…</div>
+					<div class="game-map__fallback" role="status">Historische kaart laden…</div>
 				</template>
 			</ClientOnly>
-			<p v-if="mapNotice" class="game-map__notice" role="status">{{ mapNotice }}</p>
+			<div v-if="mapNotice" class="game-map__notice">
+				<p role="alert">{{ mapNotice }}</p>
+				<button class="button button--secondary" type="button" :disabled="retrying" @click="retryMap">
+					{{ retrying ? "Kaart laden…" : "Kaart opnieuw proberen" }}
+				</button>
+			</div>
 		</div>
-		<fieldset v-if="renderer === 'custom'" class="game-map__hints">
+		<fieldset class="game-map__hints">
 			<legend>Kaartaanwijzingen</legend>
 			<label v-for="group in hintOptions" :key="group.id">
 				<input
@@ -122,16 +59,6 @@ import { formatRevealDistance, revealPoints } from "../game/revealPresentation";
 import { createAtlasStyle, disableLabelLayers, hintGroups, isGlyphLoadError, type HintGroup } from "../cartography/style";
 import { resolveArchiveUrl } from "../cartography/archive";
 
-interface MapInstance {
-	invalidateSize(options?: { pan?: boolean; debounceMoveend?: boolean }): MapInstance;
-	fitBounds(bounds: [[number, number], [number, number]], options: {
-		padding: [number, number];
-		maxZoom: number;
-		animate: boolean;
-		duration: number;
-	}): MapInstance;
-}
-
 type CustomMap = import("maplibre-gl").Map;
 type CustomMarker = import("maplibre-gl").Marker;
 type HintState = Record<HintGroup, boolean>;
@@ -155,18 +82,11 @@ const mapCenter = ref<[number, number]>([52.1326, 5.2913]);
 const mapZoom = ref(7);
 const config = useRuntimeConfig();
 const configuredArchiveUrl = config.public.cartographyArchiveUrl;
-const manifestUrl = config.public.cartographyManifestUrl;
+const manifestUrl = config.public.cartographyManifestUrl ||
+	(import.meta.dev ? "" : "/maps/manifests/active.json");
 const glyphsUrl = config.public.cartographyGlyphsUrl;
-const customRequested = config.public.gameMapMode === "custom";
 const archiveUrl = ref(configuredArchiveUrl);
-const renderer = ref<"custom" | "satellite">(
-	customRequested && (configuredArchiveUrl || manifestUrl) ? "custom" : "satellite",
-);
-const mapNotice = ref(
-	customRequested && !configuredArchiveUrl && !manifestUrl
-		? "De historische kaart is niet ingesteld; de satellietkaart wordt getoond."
-		: "",
-);
+const mapNotice = ref("");
 const glyphsAvailable = ref(Boolean(glyphsUrl));
 const hintVisibility = reactive<HintState>({
 	places: false, boundaries: false, streets: false, churches: false, churchNames: false,
@@ -179,15 +99,6 @@ const hintOptions: { id: HintGroup; label: string; requiresGlyphs?: boolean }[] 
 	{ id: "churchNames", label: "Kerknamen", requiresGlyphs: true },
 ];
 
-const DEFAULT_TILE_URL =
-	"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-const tileUrl = import.meta.env.VITE_MAP_TILE_URL || DEFAULT_TILE_URL;
-const attribution =
-	import.meta.env.VITE_MAP_TILE_ATTRIBUTION ||
-	"Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community";
-const errorTileUrl = `data:image/svg+xml,${encodeURIComponent(
-	'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#d9d8cf"/></svg>',
-)}`;
 const guessPinUrl = `data:image/svg+xml,${encodeURIComponent(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="38" height="50" viewBox="0 0 38 50"><path d="M19 2C9.6 2 2 9.6 2 19c0 12.3 17 29 17 29s17-16.7 17-29C36 9.6 28.4 2 19 2Z" fill="#a35d43" stroke="#f5f2e9" stroke-width="3"/><circle cx="19" cy="18" r="7" fill="#f5f2e9"/><circle cx="19" cy="18" r="3" fill="#344d40"/></svg>',
 )}`;
@@ -197,27 +108,16 @@ const answerPinUrl = `data:image/svg+xml,${encodeURIComponent(
 const revealLine = computed<[[number, number], [number, number]]>(() =>
 	props.guess && props.result ? revealPoints(props.guess, props.result.correctCoordinates) : [[0, 0], [0, 0]],
 );
-const guessPosition = computed<[number, number]>(() =>
-	props.reveal && props.result && props.guess ? revealLine.value[0] : [props.guess?.lat ?? 0, props.guess?.lng ?? 0],
-);
-const coincident = computed(() => Boolean(props.reveal && props.guess && props.result &&
-	props.guess.lat === props.result.correctCoordinates.lat &&
-	props.guess.lng === props.result.correctCoordinates.lng));
-
 watch(
 	() => [props.reveal, props.result, props.guess] as const,
 	([reveal]) => {
 		if (!reveal) framedReveal = false;
-		else {
-			frameReveal();
-			frameCustomReveal();
-		}
+		else frameCustomReveal();
 		syncCustomOverlays();
 	},
 	{ flush: "post" },
 );
 
-let mapInstance: MapInstance | null = null;
 let customMap: CustomMap | null = null;
 let customMaplibre: typeof import("maplibre-gl") | null = null;
 let customProtocol: (() => void) | null = null;
@@ -226,16 +126,10 @@ let answerMarker: CustomMarker | null = null;
 let distanceMarker: CustomMarker | null = null;
 let framedReveal = false;
 let resizeObserver: ResizeObserver | null = null;
+const retrying = ref(false);
 const activePointers = new Map<number, { x: number; y: number }>();
 let pointerMoved = false;
-let ignoreNextClick = false;
 let guessBeforeDoubleClick: Coordinates | null | undefined;
-
-function handleMapReady(map: MapInstance): void {
-	mapInstance = map;
-	map.invalidateSize({ pan: false });
-	frameReveal();
-}
 
 function toggleHint(group: HintGroup, event: Event): void {
 	hintVisibility[group] = (event.target as HTMLInputElement).checked;
@@ -364,19 +258,6 @@ function disableCustomGlyphs(): void {
 	mapNotice.value = "Kaartnamen zijn niet beschikbaar; de kaart blijft zonder tekstlabels werken.";
 }
 
-function fallbackToSatellite(): void {
-	customMap?.remove();
-	customMap = null;
-	customProtocol?.();
-	customProtocol = null;
-	customMaplibre = null;
-	guessMarker = null;
-	answerMarker = null;
-	distanceMarker = null;
-	renderer.value = "satellite";
-	mapNotice.value = "De historische kaart kon niet worden geladen; de satellietkaart wordt getoond. Controleer de kaartverbinding of -configuratie.";
-}
-
 function frameCustomReveal(): void {
 	if (framedReveal || !customMap || !props.reveal || !props.result || !props.guess) return;
 	framedReveal = true;
@@ -394,8 +275,45 @@ function frameCustomReveal(): void {
 	);
 }
 
+function showMapError(message: string): void {
+	mapNotice.value = message;
+	retrying.value = false;
+}
+
+function clearCustomMap(): void {
+	customMap?.remove();
+	customMap = null;
+	customProtocol?.();
+	customProtocol = null;
+	customMaplibre = null;
+	guessMarker = null;
+	answerMarker = null;
+	distanceMarker = null;
+}
+
+async function retryMap(): Promise<void> {
+	if (retrying.value) return;
+	retrying.value = true;
+	mapNotice.value = "";
+	if (customMap && customMaplibre) {
+		try {
+			customMap.setStyle(createAtlasStyle(archiveUrl.value, glyphsAvailable.value ? glyphsUrl : ""));
+			retrying.value = false;
+		} catch {
+			showMapError("De historische kaart kon niet worden herladen. Controleer de verbinding en probeer het opnieuw.");
+		}
+		retrying.value = false;
+		return;
+	}
+	clearCustomMap();
+	await initializeCustomMap();
+}
+
 async function initializeCustomMap(): Promise<void> {
-	if (!customCanvas.value) return;
+	if (!customCanvas.value) {
+		showMapError("De historische kaart kon niet worden gestart. Probeer het opnieuw.");
+		return;
+	}
 	try {
 		archiveUrl.value = await resolveArchiveUrl(configuredArchiveUrl, manifestUrl);
 		const [maplibre, pmtiles] = await Promise.all([
@@ -403,7 +321,7 @@ async function initializeCustomMap(): Promise<void> {
 			import("pmtiles"),
 			import("maplibre-gl/dist/maplibre-gl.css"),
 		]);
-		if (!customCanvas.value || renderer.value !== "custom") return;
+		if (!customCanvas.value) return;
 		const protocol = new pmtiles.Protocol();
 		maplibre.addProtocol("pmtiles", protocol.tile);
 		customProtocol = () => maplibre.removeProtocol("pmtiles");
@@ -419,6 +337,7 @@ async function initializeCustomMap(): Promise<void> {
 		});
 		customMap.addControl(new maplibre.NavigationControl(), "top-right");
 		customMap.on("load", () => {
+			retrying.value = false;
 			installCustomRevealLine();
 			applyCustomHints();
 			customMap?.resize();
@@ -429,7 +348,7 @@ async function initializeCustomMap(): Promise<void> {
 			applyCustomHints();
 		});
 		customMap.on("click", (event) => {
-			if (!props.allowGuess || props.reveal || event.originalEvent.detail > 1) return;
+			if (!props.allowGuess || props.reveal || event.originalEvent.detail > 1 || pointerMoved) return;
 			guessBeforeDoubleClick = props.guess;
 			emit("guess", { lat: event.lngLat.lat, lng: event.lngLat.lng });
 		});
@@ -438,7 +357,7 @@ async function initializeCustomMap(): Promise<void> {
 		});
 		customMap.on("error", (event) => {
 			if (isGlyphLoadError(event.error)) disableCustomGlyphs();
-			else if (renderer.value === "custom") fallbackToSatellite();
+			else showMapError("De historische kaart of de kaarttegels konden niet worden geladen. Controleer de verbinding en probeer het opnieuw.");
 		});
 		customMap.on("moveend", () => {
 			if (!customMap) return;
@@ -448,32 +367,23 @@ async function initializeCustomMap(): Promise<void> {
 		});
 		customMap.on("idle", syncCustomOverlays);
 	} catch {
-		fallbackToSatellite();
+		showMapError(
+			!configuredArchiveUrl && !manifestUrl
+				? "De historische kaart is niet ingesteld. Controleer de kaartconfiguratie en probeer het opnieuw."
+				: "De historische kaart kon niet worden geladen. Controleer de verbinding en probeer het opnieuw.",
+		);
 	}
-}
-
-function frameReveal(): void {
-	if (framedReveal || !mapInstance || !props.reveal || !props.result || !props.guess) return;
-	framedReveal = true;
-	const padding = Math.min(60, Math.max(30, (mapCanvas.value?.clientWidth ?? 400) * 0.1));
-	mapInstance.fitBounds(revealLine.value, {
-		padding: [padding, padding],
-		maxZoom: 14,
-		animate: props.animateReveal && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-		duration: 0.8,
-	});
 }
 
 onMounted(() => {
 	if (!mapCanvas.value) return;
-	if (renderer.value === "custom") void initializeCustomMap();
+	void initializeCustomMap();
 	mapCanvas.value.addEventListener("pointerdown", handlePointerDown, true);
 	mapCanvas.value.addEventListener("pointermove", handlePointerMove, true);
 	mapCanvas.value.addEventListener("pointerup", handlePointerEnd, true);
 	mapCanvas.value.addEventListener("pointercancel", handlePointerEnd, true);
 	if (typeof ResizeObserver !== "undefined") {
 		resizeObserver = new ResizeObserver(() => {
-			mapInstance?.invalidateSize({ pan: false, debounceMoveend: true });
 			customMap?.resize();
 		});
 		resizeObserver.observe(mapCanvas.value);
@@ -486,10 +396,7 @@ onUnmounted(() => {
 	mapCanvas.value?.removeEventListener("pointermove", handlePointerMove, true);
 	mapCanvas.value?.removeEventListener("pointerup", handlePointerEnd, true);
 	mapCanvas.value?.removeEventListener("pointercancel", handlePointerEnd, true);
-	customMap?.remove();
-	customMap = null;
-	customProtocol?.();
-	customProtocol = null;
+	clearCustomMap();
 });
 
 const validCoordinates = computed(() => {
@@ -506,22 +413,8 @@ const validCoordinates = computed(() => {
 	);
 });
 
-function handleMapClick(event: {
-	latlng?: { lat: number; lng: number };
-}): void {
-	if (!props.allowGuess || props.reveal || !event.latlng) return;
-	if (ignoreNextClick) {
-		ignoreNextClick = false;
-		return;
-	}
-	emit("guess", { lat: event.latlng.lat, lng: event.latlng.lng });
-}
-
 function handlePointerDown(event: PointerEvent): void {
-	if (activePointers.size === 0) {
-		pointerMoved = false;
-		ignoreNextClick = false;
-	}
+	if (activePointers.size === 0) pointerMoved = false;
 	activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 }
 
@@ -533,7 +426,6 @@ function handlePointerMove(event: PointerEvent): void {
 }
 
 function handlePointerEnd(event: PointerEvent): void {
-	if (pointerMoved) ignoreNextClick = true;
 	activePointers.delete(event.pointerId);
 }
 

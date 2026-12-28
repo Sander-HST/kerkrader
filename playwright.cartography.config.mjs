@@ -20,7 +20,6 @@ export default defineConfig({
 		timeout: 120_000,
 		reuseExistingServer: false,
 		env: {
-			NUXT_PUBLIC_GAME_MAP_MODE: "custom",
 			NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL: "http://127.0.0.1:8088/netherlands.pmtiles",
 			NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL: "",
 			NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL: "",

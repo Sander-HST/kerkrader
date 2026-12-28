@@ -53,7 +53,7 @@ function goToLocation(event: Event) {
 
 onMounted(async () => {
 	if (!configuredArchiveUrl && !manifestUrl) {
-		error.value = "Geen kaartarchief ingesteld. Stel NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL in en herstart de ontwikkelserver.";
+		error.value = "Geen kaartarchief ingesteld. Stel NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL of NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL in en herstart de ontwikkelserver.";
 		return;
 	}
 	try {
