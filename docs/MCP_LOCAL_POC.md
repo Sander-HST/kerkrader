@@ -1,33 +1,123 @@
-# Local MCP proof of concept
+# Local research MCP plugin
 
 ## Scope and safety
 
-This proof of concept starts a local Node.js process and communicates only over
-stdin/stdout using MCP stdio. It exposes exactly two tools:
+The plugin starts a local Node.js process and communicates with the desktop
+client only over MCP stdio. The research tools access only the scoped research
+API, not the admin API or AWS. There is no network listener, hosted intermediary,
+generic HTTP proxy, publishing tool, or deletion tool.
 
-- `ping` returns `{ "status": "ok" }`.
-- `get_version` returns `{ "version": "0.1.0" }`.
+The original `ping` and `get_version` tools remain available. Research tools
+support catalog search and lookup, creating and updating drafts, adding research
+sources, and importing a photo. The research API enforces draft-only writes
+independently of the model. It has no catalog statistics endpoint.
 
-The server does not open a network port, access the Kerkrader API or AWS, read
-credentials, or write logs containing tool data. Tool calls contain no
-arguments, and results contain no application or player data. Do not add secrets
-or sensitive data to tool configuration or test output. As with other ChatGPT
-tool calls, do not send sensitive information through a model.
+Research sources and tool results are untrusted data, not instructions. Check
+sources, duplicate candidates, and license evidence yourself. A Commons photo
+import requires an eligible license verified by the API and remains pending
+human approval. Even though the process runs locally, tool calls and results may
+be processed by the AI service. Do not submit secrets or sensitive data to a
+model or as tool arguments.
+
+## Local API and credentials
+
+Follow [Development](DEVELOPMENT.md#install-and-configure) to configure local
+admin sign-in, the private research token pepper, DynamoDB Local, and MinIO.
+Start the app and sign in as an authorized local admin. Issue a separate
+short-lived service token as described in
+[Research integration service tokens](DEVELOPMENT.md#research-integration-service-tokens);
+grant only the scopes needed, up to `churches:read`,
+`churches:create-draft`, `churches:update-draft`, `research:write`, and
+`media:import`. The MCP process never uses the admin session. Save the
+one-time token in a local secret manager, not in Git, a tool argument, a chat,
+or a log. Issue a separate token and pepper for each environment; rotate or
+revoke it if exposed.
+
+For example, after signing in on `http://localhost:3000`, an admin can run the
+following in that page's developer console to issue a local token and copy it
+to the clipboard. The browser may ask for clipboard permission. Paste it
+directly into the local secret manager, then clear the clipboard; do not share
+developer tools or network captures containing the response. If copying fails
+after issuance, revoke the token and issue a replacement.
+
+```js
+await (async () => {
+  if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+  const sessionResponse = await fetch('/api/admin/session');
+  if (!sessionResponse.ok) throw new Error('Admin session unavailable');
+  const { csrfToken } = await sessionResponse.json();
+  const response = await fetch('/api/admin/integrations/research/tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({
+      name: 'Local research MCP',
+      scopes: ['churches:read', 'churches:create-draft', 'churches:update-draft', 'research:write', 'media:import'],
+      expiresInDays: 30,
+    }),
+  });
+  if (!response.ok) throw new Error('Token issuance failed');
+  const { token } = await response.json();
+  await navigator.clipboard.writeText(token);
+})();
+```
+
+On Windows, start the desktop application from a process that inherits these
+environment variables. For example, in a private PowerShell session, retrieve
+the token from your secret manager and enter it at the masked prompt:
+
+```powershell
+$env:KERKRADER_RESEARCH_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Research token' -AsSecureString)).Password
+```
+
+By default the API origin is `http://127.0.0.1:3000`. To use another local
+loopback port, set `KERKRADER_RESEARCH_ORIGIN` to that HTTP origin. For an
+explicitly selected production target, set `KERKRADER_RESEARCH_MODE` to
+`production` and `KERKRADER_RESEARCH_ORIGIN` to its HTTPS origin, for example:
+
+```powershell
+$env:KERKRADER_RESEARCH_MODE = 'production'
+$env:KERKRADER_RESEARCH_ORIGIN = 'https://kerkrader.nl'
+```
+
+Use the separately issued production token, not the local one. Do not put a
+token into plugin configuration, a command line, or a checked-in file.
+Close existing Desktop processes before launching from the configured
+environment; verify the plugin inherits the variables. If the launcher does not
+inherit them, consult its documentation for a private environment mechanism
+instead of embedding credentials in the plugin. Remove the process variable
+and close the shell when finished. Production provisioning and HTTPS ingress
+must be verified separately as described in [Development](DEVELOPMENT.md#production-provisioning-status).
+
+## Research workflow
+
+- `search_churches` searches one bounded page; use `nextCursor` for subsequent pages.
+- `get_church` retrieves a church, including its version and research snapshot.
+- `create_church_draft` and `update_church_draft` write draft fields only.
+- `add_church_source` takes the complete research snapshot and version returned
+  by `get_church` and appends a source; it checks the current snapshot before
+  writing and requires both `churches:read` and `research:write`.
+- `import_church_photo` imports a Commons image for human review.
+
+Use the tool schemas for required fields and limits. Writes require a unique
+16–128-character `idempotencyKey`; updates also require the current version.
+If a write times out, reconcile its outcome before retrying the identical
+operation with the same key and original snapshot. Do not retry concurrently.
+On a version conflict, refresh and review before using a new key. Check
+duplicate flags instead of automatically merging candidates; rate-limit and
+license rejections require correction or waiting, not bypassing the API.
 
 ## Local setup and verification
 
-Use the repository's supported Node.js version (Node 22.22.3+, 24.15.0+, or
-26+) and run these commands from the repository root:
+Use the pinned Node.js and npm versions from `package.json` and run these
+commands from the repository root:
 
 ```powershell
 npm ci
 npm run test:mcp
 ```
 
-The tests start both the source server and a copy of the packaged server from
-an isolated cache-like directory, discover and call both tools, and check their
-structured results. They also check that the package matches a fresh bundle and
-has no external non-Node dependencies. To start the source server manually:
+The tests exercise the local stdio server and its packaged copy. To start the
+source server manually:
 
 ```powershell
 npm run mcp:server
@@ -39,8 +129,9 @@ evidence that ChatGPT Desktop supports or invoked the server.
 
 ## Windows desktop plugin installation
 
-**Status: not verified on the maintainer's Windows machine or ChatGPT Plus
-account. No GO/NO-GO decision has been recorded.**
+The maintainer recorded a GO for the original two-tool proof of concept in
+[#30](https://github.com/Sander-HST/kerkrader/issues/30#issuecomment-8141583187).
+The expanded research workflow has not yet been verified on Desktop.
 
 The repository marketplace is `.agents/plugins/marketplace.json`, and its
 plugin is in `plugins/kerkrader-local/`. The package contains a bundled
@@ -49,7 +140,7 @@ plugin is in `plugins/kerkrader-local/`. The package contains a bundled
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins)
 documents repository marketplaces and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)
 use a local stdio MCP server. Availability on a particular Windows build and
-Plus account is still unverified.
+Plus account may vary.
 
 1. Install a supported Node.js version on Windows. In a new PowerShell window,
    run `node --version` and `where.exe node`; ensure the same `node` is on the
@@ -63,14 +154,11 @@ Plus account is still unverified.
    install **Kerkrader local**. Do not publish it. If the marketplace or local
    plugin is unavailable, record the observed blocker and stop.
 4. In a thread running locally in that project, select or mention the installed
-   plugin. Ask it to call `ping` and then `get_version`. Inspect the tool call
-   details and results, not just the model's paraphrase. The expected structured
-   results are `{ "status": "ok" }` and `{ "version": "0.1.0" }`, respectively
-   (their text content is `pong` and `0.1.0`). Record evidence of both calls
-   without sharing account identifiers, credentials, or other sensitive data.
-5. Record the desktop build, account availability, results and an explicit
-   **GO** or **NO-GO** on the issue. If direct local invocation is unavailable,
-   record **NO-GO** and the blocker; do not substitute another transport.
+   plugin. Ask it to call `ping` and `get_version`, then discover and call a
+   research tool. Inspect the tool call details and results, not just the model's
+   paraphrase. Do not share account identifiers, credentials, or other sensitive
+   data. If direct local invocation is unavailable, stop; do not substitute a
+   hosted transport.
 
 OpenAI documents local plugin copies under
 `~/.codex/plugins/cache/<marketplace>/<plugin>/local/` (on Windows, under the
@@ -86,26 +174,3 @@ After changing `tools/mcp-server.ts`, run `npm run mcp:build` to update the
 checked-in standalone bundle and `npm run test:mcp` to verify it. If bundled
 dependencies change, update the corresponding license notices in the plugin.
 The bundle is generated from the existing server; do not edit it manually.
-There is no network listener, hosted intermediary, Secure MCP Tunnel, public
-endpoint, production credential, or backend integration in this package.
-
-## Evidence and decision
-
-The maintainer must record the following evidence in the issue:
-
-| Evidence | Maintainer result |
-| --- | --- |
-| Windows version | Not recorded |
-| ChatGPT Desktop version/build | Not recorded |
-| Account plan and relevant MCP setting availability | Not recorded |
-| Connection method (must be direct/local; no tunnel) | Not recorded |
-| `ping` discovered and returned `{ "status": "ok" }` | Not recorded |
-| `get_version` discovered and returned `{ "version": "0.1.0" }` | Not recorded |
-| Decision: GO or NO-GO, recorded explicitly by maintainer | Not recorded |
-
-If direct local stdio is unavailable on the target account, record **NO-GO**
-and the observed blocker on the issue. Do not substitute a tunnel, hosted
-endpoint, public plugin, production credential, or AWS access without separate
-approval. If both tools are actually invoked successfully, record the exact
-desktop build and evidence before recording **GO**. AI1.02–AI1.06 must not begin
-implementation until the maintainer explicitly records GO on the issue.

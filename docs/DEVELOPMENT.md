@@ -126,8 +126,8 @@ The handler limits raw uploads to 3 MiB, keeping their base64-encoded API Gatewa
 
 ## Tests and checks
 
-The isolated local MCP proof of concept and its stdio protocol test are documented in
-[Local MCP proof of concept](MCP_LOCAL_POC.md). Run its focused test with
+The local research MCP plugin and its stdio protocol test are documented in
+[Local MCP setup](MCP_LOCAL_POC.md). Run its focused test with
 `npm run test:mcp`; the test does not connect to ChatGPT Desktop.
 
 ```powershell
