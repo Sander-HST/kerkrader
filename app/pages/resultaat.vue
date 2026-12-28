@@ -17,7 +17,7 @@
 					<strong>{{ gameResult.totalScore.toLocaleString("nl-NL") }}</strong>
 					<span> / {{ gameResult.maxScore.toLocaleString("nl-NL") }} punten</span>
 				</p>
-				<div class="results-towers" aria-label="Alle vijf kerken gespeeld">
+				<div class="results-towers" role="img" aria-label="Alle vijf kerken gespeeld">
 					<svg v-for="round in 5" :key="round" viewBox="0 0 30 42" aria-hidden="true">
 						<path
 							d="M15 2 11 8v5H7v6H5v20h20V19h-2v-6h-4V8l-4-6Zm-4 16h8v4h-8v-4Zm-1 8h3v3h-3v-3Zm7 0h3v3h-3v-3Z"
@@ -158,29 +158,25 @@ async function shareResults(): Promise<void> {
 	const text = createShareText(gameResult.value);
 	shareMessage.value = "";
 	showManualShare.value = false;
-	try {
-		if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+	if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+		try {
 			await navigator.share({ title: "Mijn Kerkrader-score", text });
 			shareMessage.value = "Je score is gedeeld.";
 			return;
+		} catch (error) {
+			if (error instanceof Error && error.name === "AbortError") {
+				shareMessage.value = "Delen geannuleerd.";
+				return;
+			}
 		}
+	}
+	try {
 		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
 			throw new Error("Kopiëren wordt niet ondersteund in deze browser.");
 		}
 		await navigator.clipboard.writeText(text);
 		shareMessage.value = "Je spoiler-vrije score staat op je klembord.";
-	} catch (error) {
-		if (error instanceof Error && error.name === "AbortError") {
-			shareMessage.value = "Delen geannuleerd.";
-			return;
-		}
-		try {
-			if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(text);
-				shareMessage.value = "Je spoiler-vrije score staat op je klembord.";
-				return;
-			}
-		} catch { /* Offer the same safe text for manual copying. */ }
+	} catch {
 		showManualShare.value = true;
 		shareMessage.value = "Delen of kopiëren lukte niet. Kopieer de tekst hieronder zelf.";
 	}

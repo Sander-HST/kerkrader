@@ -1,6 +1,6 @@
 <template>
 	<div class="results-map">
-		<div ref="canvas" class="results-map__canvas" aria-label="Kaart met gokken en juiste locaties" />
+		<div ref="canvas" class="results-map__canvas" role="region" aria-label="Kaart met gokken en juiste locaties" />
 		<div v-if="notice" class="results-map__notice">
 			<p role="status">{{ notice }}</p>
 			<button class="button button--secondary" type="button" :disabled="loading" @click="initialize">
@@ -52,6 +52,7 @@ function draw(): void {
 			const element = document.createElement("span");
 			element.className = `results-map__marker results-map__marker--${kind}${active ? "" : " is-muted"}`;
 			element.style.setProperty("--round-color", colors[index % colors.length]!);
+			element.style.zIndex = active ? "1" : "0";
 			element.textContent = String(index + 1);
 			element.setAttribute("aria-hidden", "true");
 			markers.push(new maplibreModule.Marker({

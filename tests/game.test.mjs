@@ -110,6 +110,8 @@ test("Amsterdam date and countdown roll over at local midnight, including DST", 
 	const dstAfternoon = new Date("2026-03-29T10:00:00.000Z");
 	assert.equal(getAmsterdamDate(dstAfternoon), "2026-03-29");
 	assert.equal(millisecondsUntilNextAmsterdamDay(dstAfternoon), 12 * 60 * 60 * 1000);
+	assert.equal(millisecondsUntilNextAmsterdamDay(new Date("2026-03-28T23:00:00.000Z")), 23 * 60 * 60 * 1000);
+	assert.equal(millisecondsUntilNextAmsterdamDay(new Date("2026-10-24T22:00:00.000Z")), 25 * 60 * 60 * 1000);
 	assert.equal(getAmsterdamDate(new Date("2026-03-28T23:30:00.000Z")), "2026-03-29");
 	assert.equal(getAmsterdamDate(new Date("2026-10-25T23:30:00.000Z")), "2026-10-26");
 });
