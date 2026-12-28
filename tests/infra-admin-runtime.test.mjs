@@ -204,7 +204,7 @@ test('GitHub deployment role cannot change IAM roles or policies but remains a t
 
   const passRole = deploy.find(({ sid }) => sid === 'PassLambdaExecutionRole');
   assert.deepEqual(passRole.actions, ['iam:PassRole']);
-  assert.deepEqual(passRole.resources, ['aws_iam_role.lambda.arn']);
+  assert.deepEqual(passRole.resources, ['aws_iam_role.lambda.arn', 'aws_iam_role.media_cleanup_lambda.arn']);
   assert.ok(actions.includes('lambda:UpdateFunctionCode'));
 
   const mapPublisher = policyStatements(

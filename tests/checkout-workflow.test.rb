@@ -4,6 +4,7 @@ require "open3"
 root, fixture, original, advanced = ARGV
 deploy = YAML.load_file(File.join(root, ".github/workflows/deploy.yml"))
 validate = YAML.load_file(File.join(root, ".github/workflows/validate.yml"))
+maps = YAML.load_file(File.join(root, ".github/workflows/publish-maps.yml"))
 
 def check(condition, message)
   raise message unless condition
@@ -55,6 +56,16 @@ check(jobs.fetch("validate").fetch("uses") == "./.github/workflows/validate.yml"
 %w[app terraform].each do |name|
   steps = checkout(validate.fetch("jobs").fetch(name), "validate/#{name}")
   verify_head(steps, "validate/#{name}", fixture, original, advanced)
+end
+
+%w[generate publish rollback].each do |name|
+  steps = checkout(maps.fetch("jobs").fetch(name), "maps/#{name}")
+  check(steps[0].fetch("with").fetch("persist-credentials") == false, "maps/#{name}: credentials persisted")
+  verify_head(steps, "maps/#{name}", fixture, original, advanced)
+  next if name == "generate"
+
+  aws_index = steps.index { |step| step.fetch("uses", "").start_with?("aws-actions/configure-aws-credentials@") }
+  check(aws_index && aws_index > 1, "maps/#{name}: AWS authentication must follow commit check")
 end
 
 puts "Deployment checkout regression tests passed."

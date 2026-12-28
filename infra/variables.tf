@@ -28,6 +28,12 @@ variable "lambda_reserved_concurrency" {
   default     = -1
 }
 
+variable "media_cleanup_reserved_concurrency" {
+  description = "Reserved media cleanup Lambda executions; -1 uses unreserved account concurrency."
+  type        = number
+  default     = -1
+}
+
 variable "lambda_timeout_seconds" {
   description = "Maximum Lambda execution duration."
   type        = number

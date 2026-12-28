@@ -260,7 +260,10 @@ data "aws_iam_policy_document" "github_deploy" {
       "lambda:UpdateFunctionConfiguration",
       "lambda:DeleteFunctionConcurrency",
     ]
-    resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-nitro"]
+    resources = [
+      "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-nitro",
+      "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-media-cleanup",
+    ]
   }
 
   statement {
@@ -273,13 +276,19 @@ data "aws_iam_policy_document" "github_deploy" {
       "iam:ListRolePolicies",
       "iam:ListRoleTags",
     ]
-    resources = [aws_iam_role.lambda.arn]
+    resources = [aws_iam_role.lambda.arn, aws_iam_role.media_cleanup_lambda.arn]
   }
 
   statement {
     sid       = "ReadLambdaExecutionBoundary"
     actions   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
     resources = [aws_iam_policy.lambda_runtime_boundary.arn]
+  }
+
+  statement {
+    sid       = "ReadMapPublisherRole"
+    actions   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"]
+    resources = [aws_iam_role.github_map_publisher.arn]
   }
 
   statement {
@@ -305,7 +314,10 @@ data "aws_iam_policy_document" "github_deploy" {
     actions = [
       "logs:CreateLogGroup",
       "logs:DeleteLogGroup",
+      "logs:DeleteMetricFilter",
+      "logs:DescribeMetricFilters",
       "logs:ListTagsForResource",
+      "logs:PutMetricFilter",
       "logs:PutRetentionPolicy",
       "logs:TagResource",
       "logs:UntagResource",
@@ -315,7 +327,25 @@ data "aws_iam_policy_document" "github_deploy" {
       "${aws_cloudwatch_log_group.api.arn}:*",
       aws_cloudwatch_log_group.lambda.arn,
       "${aws_cloudwatch_log_group.lambda.arn}:*",
+      aws_cloudwatch_log_group.media_cleanup_lambda.arn,
+      "${aws_cloudwatch_log_group.media_cleanup_lambda.arn}:*",
     ]
+  }
+
+  statement {
+    sid = "ManageMediaCleanupSchedule"
+    actions = [
+      "events:DeleteRule",
+      "events:DescribeRule",
+      "events:ListTagsForResource",
+      "events:ListTargetsByRule",
+      "events:PutRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+      "events:TagResource",
+      "events:UntagResource",
+    ]
+    resources = ["arn:aws:events:${var.aws_region}:${data.aws_caller_identity.current.account_id}:rule/${local.name_prefix}-media-cleanup"]
   }
 
   statement {
@@ -464,7 +494,10 @@ data "aws_iam_policy_document" "github_deploy" {
       "cloudwatch:TagResource",
       "cloudwatch:UntagResource",
     ]
-    resources = ["arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-lambda-errors"]
+    resources = [
+      "arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-lambda-errors",
+      "arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-media-cleanup-unresolved",
+    ]
   }
 
   statement {
@@ -476,7 +509,7 @@ data "aws_iam_policy_document" "github_deploy" {
   statement {
     sid       = "PassLambdaExecutionRole"
     actions   = ["iam:PassRole"]
-    resources = [aws_iam_role.lambda.arn]
+    resources = [aws_iam_role.lambda.arn, aws_iam_role.media_cleanup_lambda.arn]
   }
 }
 
