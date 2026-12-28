@@ -78,14 +78,18 @@ data "aws_iam_policy_document" "github_deploy" {
       "cloudfront:CreateFunction",
       "cloudfront:CreateOriginAccessControl",
       "cloudfront:CreateOriginRequestPolicy",
-      "cloudfront:List*",
-      "iam:List*",
       "logs:DescribeLogGroups",
+      "route53:ListHostedZones",
       "route53:ListHostedZonesByName",
-      "s3:CreateBucket",
       "sts:GetCallerIdentity",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid       = "CreateApplicationBuckets"
+    actions   = ["s3:CreateBucket"]
+    resources = ["arn:aws:s3:::${local.site_bucket}", "arn:aws:s3:::${local.media_bucket}"]
   }
 
   statement {
@@ -125,7 +129,13 @@ data "aws_iam_policy_document" "github_deploy" {
       "cloudfront:DeleteFunction",
       "cloudfront:DeleteOriginAccessControl",
       "cloudfront:DeleteOriginRequestPolicy",
-      "cloudfront:Get*",
+      "cloudfront:DescribeFunction",
+      "cloudfront:GetCachePolicy",
+      "cloudfront:GetDistribution",
+      "cloudfront:GetFunction",
+      "cloudfront:GetOriginAccessControl",
+      "cloudfront:GetOriginRequestPolicy",
+      "cloudfront:ListTagsForResource",
       "cloudfront:PublishFunction",
       "cloudfront:TagResource",
       "cloudfront:UntagResource",
@@ -136,11 +146,14 @@ data "aws_iam_policy_document" "github_deploy" {
       "cloudfront:UpdateOriginRequestPolicy",
     ]
     resources = [
-      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/*",
-      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*",
-      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:function/${local.name_prefix}-*",
-      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/*",
-      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-request-policy/*",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/${aws_cloudfront_cache_policy.static.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/${aws_cloudfront_cache_policy.api_disabled.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/${aws_cloudfront_cache_policy.media.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/${aws_cloudfront_distribution.site.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:function/${local.name_prefix}-pretty-urls",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/${aws_cloudfront_origin_access_control.site.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-access-control/${aws_cloudfront_origin_access_control.media.id}",
+      "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:origin-request-policy/${aws_cloudfront_origin_request_policy.api.id}",
     ]
   }
 
@@ -150,13 +163,18 @@ data "aws_iam_policy_document" "github_deploy" {
       "lambda:AddPermission",
       "lambda:CreateFunction",
       "lambda:DeleteFunction",
-      "lambda:Get*",
+      "lambda:GetFunction",
+      "lambda:GetFunctionConcurrency",
+      "lambda:GetFunctionConfiguration",
+      "lambda:GetPolicy",
+      "lambda:ListVersionsByFunction",
       "lambda:PutFunctionConcurrency",
       "lambda:RemovePermission",
       "lambda:TagResource",
       "lambda:UntagResource",
       "lambda:UpdateFunctionCode",
       "lambda:UpdateFunctionConfiguration",
+      "lambda:DeleteFunctionConcurrency",
     ]
     resources = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-nitro"]
   }
@@ -169,6 +187,10 @@ data "aws_iam_policy_document" "github_deploy" {
       "iam:DeleteRolePolicy",
       "iam:GetRole",
       "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
       "iam:PutRolePolicy",
       "iam:TagRole",
       "iam:UntagRole",
@@ -179,7 +201,13 @@ data "aws_iam_policy_document" "github_deploy" {
 
   statement {
     sid       = "ReadDeploymentRole"
-    actions   = ["iam:GetRole", "iam:GetRolePolicy"]
+    actions = [
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+    ]
     resources = [aws_iam_role.github_deploy.arn]
   }
 
@@ -225,17 +253,23 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
+    sid = "ReadApplicationBucketConfiguration"
+    actions = [
+      "s3:GetAccelerateConfiguration",
+      "s3:GetLifecycleConfiguration",
+      "s3:GetReplicationConfiguration",
+    ]
+    resources = [aws_s3_bucket.site.arn, aws_s3_bucket.media.arn]
+  }
+
+  statement {
     sid = "ManageSiteBucket"
     actions = [
       "s3:DeleteBucket",
       "s3:DeleteBucketPolicy",
-      "s3:DeleteBucketEncryption",
-      "s3:DeleteBucketOwnershipControls",
       "s3:DeleteObject",
-      "s3:DeleteBucketPublicAccessBlock",
       "s3:GetBucket*",
       "s3:GetEncryptionConfiguration",
-      "s3:GetLifecycleConfiguration",
       "s3:GetObject",
       "s3:ListBucket",
       "s3:PutBucket*",
@@ -255,10 +289,7 @@ data "aws_iam_policy_document" "github_deploy" {
     sid = "ManageMediaBucketConfiguration"
     actions = [
       "s3:DeleteBucket",
-      "s3:DeleteBucketEncryption",
-      "s3:DeleteBucketOwnershipControls",
       "s3:DeleteBucketPolicy",
-      "s3:DeleteBucketPublicAccessBlock",
       "s3:GetBucket*",
       "s3:GetEncryptionConfiguration",
       "s3:ListBucket",
@@ -309,9 +340,10 @@ data "aws_iam_policy_document" "github_deploy" {
   statement {
     sid = "ManageBudget"
     actions = [
-      "budgets:DeleteBudget",
-      "budgets:DescribeBudget",
+      "budgets:ListTagsForResource",
       "budgets:ModifyBudget",
+      "budgets:TagResource",
+      "budgets:UntagResource",
       "budgets:ViewBudget",
     ]
     resources = ["arn:aws:budgets::${data.aws_caller_identity.current.account_id}:budget/${local.name_prefix}-monthly"]
@@ -322,17 +354,12 @@ data "aws_iam_policy_document" "github_deploy" {
     actions = [
       "cloudwatch:DeleteAlarms",
       "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListTagsForResource",
       "cloudwatch:PutMetricAlarm",
       "cloudwatch:TagResource",
       "cloudwatch:UntagResource",
     ]
     resources = ["arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-lambda-errors"]
-  }
-
-  statement {
-    sid       = "ListLambdaFunctions"
-    actions   = ["lambda:List*"]
-    resources = ["*"]
   }
 
   statement {

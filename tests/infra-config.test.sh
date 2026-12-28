@@ -5,6 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 api_gateway="$root/infra/api-gateway.tf"
 cloudfront="$root/infra/cloudfront.tf"
 variables="$root/infra/variables.tf"
+iam="$root/infra/iam.tf"
 
 assert_contains() {
   local file="$1"
@@ -20,6 +21,52 @@ assert_not_contains() {
   local unexpected="$2"
   if grep -Fq "$unexpected" "$file"; then
     echo "Unexpected '$unexpected' in $file" >&2
+    exit 1
+  fi
+}
+
+statement_text() {
+  local sid="$1"
+  awk -v sid="$sid" '
+    /^  statement \{/ {
+      in_statement = 1
+      depth = 1
+      found = 0
+      text = $0 ORS
+      next
+    }
+    in_statement {
+      text = text $0 ORS
+      if (index($0, sid) > 0) found = 1
+      opens = gsub(/\{/, "&")
+      closes = gsub(/\}/, "&")
+      depth += opens - closes
+      if (depth == 0) {
+        if (found) printf "%s", text
+        in_statement = 0
+      }
+    }
+  ' "$iam"
+}
+
+assert_statement_contains() {
+  local sid="$1"
+  local expected="$2"
+  local statement
+  statement="$(statement_text "$sid")"
+  if [[ -z "$statement" ]] || ! grep -Fq "$expected" <<< "$statement"; then
+    echo "Expected '$expected' in IAM statement $sid" >&2
+    exit 1
+  fi
+}
+
+assert_statement_not_contains() {
+  local sid="$1"
+  local unexpected="$2"
+  local statement
+  statement="$(statement_text "$sid")"
+  if [[ -z "$statement" ]] || grep -Fq "$unexpected" <<< "$statement"; then
+    echo "Unexpected '$unexpected' in IAM statement $sid" >&2
     exit 1
   fi
 }
@@ -50,5 +97,69 @@ assert_contains "$cloudfront" 'cache_policy_id          = aws_cloudfront_cache_p
 assert_contains "$variables" 'variable "lambda_reserved_concurrency"'
 assert_contains "$variables" 'default     = -1'
 assert_contains "$root/infra/lambda.tf" 'reserved_concurrent_executions = var.lambda_reserved_concurrency'
+
+assert_statement_contains "DiscoverAndCreateResources" '"route53:ListHostedZones"'
+assert_statement_contains "DiscoverAndCreateResources" 'resources = ["*"]'
+assert_statement_not_contains "DiscoverAndCreateResources" '"cloudfront:List*"'
+assert_statement_not_contains "DiscoverAndCreateResources" '"iam:List*"'
+assert_statement_not_contains "DiscoverAndCreateResources" '"lambda:List*"'
+assert_statement_not_contains "DiscoverAndCreateResources" '"s3:CreateBucket"'
+
+assert_statement_contains "CreateApplicationBuckets" '"s3:CreateBucket"'
+assert_statement_contains "CreateApplicationBuckets" '"arn:aws:s3:::${local.site_bucket}", "arn:aws:s3:::${local.media_bucket}"'
+assert_statement_not_contains "CreateApplicationBuckets" 'resources = ["*"]'
+
+assert_statement_contains "ReadApplicationBucketConfiguration" '"s3:GetAccelerateConfiguration"'
+assert_statement_contains "ReadApplicationBucketConfiguration" '"s3:GetLifecycleConfiguration"'
+assert_statement_contains "ReadApplicationBucketConfiguration" '"s3:GetReplicationConfiguration"'
+assert_statement_contains "ReadApplicationBucketConfiguration" 'resources = [aws_s3_bucket.site.arn, aws_s3_bucket.media.arn]'
+assert_statement_not_contains "ReadApplicationBucketConfiguration" '/*'
+assert_statement_not_contains "ReadApplicationBucketConfiguration" 'terraform_state_bucket'
+
+assert_statement_contains "ManageCloudFrontResources" '"cloudfront:DescribeFunction"'
+assert_statement_contains "ManageCloudFrontResources" '"cloudfront:ListTagsForResource"'
+assert_statement_contains "ManageCloudFrontResources" 'function/${local.name_prefix}-pretty-urls'
+assert_statement_contains "ManageCloudFrontResources" 'distribution/${aws_cloudfront_distribution.site.id}'
+assert_statement_not_contains "ManageCloudFrontResources" 'distribution/*'
+assert_statement_not_contains "ManageCloudFrontResources" 'cloudfront:Get*'
+assert_statement_not_contains "ManageCloudFrontResources" 'cloudfront:List*'
+
+assert_statement_contains "ManageBudget" '"budgets:ListTagsForResource"'
+assert_statement_contains "ManageBudget" '"budgets:ModifyBudget"'
+assert_statement_contains "ManageBudget" '"budgets:ViewBudget"'
+assert_statement_contains "ManageBudget" '"budgets:TagResource"'
+assert_statement_contains "ManageBudget" '"budgets:UntagResource"'
+assert_statement_contains "ManageBudget" 'budget/${local.name_prefix}-monthly'
+assert_statement_not_contains "ManageBudget" '"budgets:DeleteBudget"'
+assert_statement_not_contains "ManageBudget" '"budgets:DescribeBudget"'
+
+assert_statement_contains "ManageLambdaAlarm" '"cloudwatch:ListTagsForResource"'
+assert_statement_contains "ManageLambdaAlarm" 'alarm:${local.name_prefix}-lambda-errors'
+
+assert_statement_contains "ManageLambda" '"lambda:DeleteFunctionConcurrency"'
+assert_statement_contains "ManageLambda" '"lambda:ListVersionsByFunction"'
+assert_statement_contains "ManageLambda" 'function:${local.name_prefix}-nitro'
+assert_statement_not_contains "ManageLambda" '"lambda:List*"'
+assert_statement_not_contains "ManageLambda" '"lambda:Get*"'
+
+assert_statement_contains "ManageLambdaExecutionRole" '"iam:ListRolePolicies"'
+assert_statement_contains "ManageLambdaExecutionRole" '"iam:ListAttachedRolePolicies"'
+assert_statement_contains "ManageLambdaExecutionRole" '"iam:ListRoleTags"'
+assert_statement_contains "ManageLambdaExecutionRole" '"iam:ListInstanceProfilesForRole"'
+assert_statement_contains "ManageLambdaExecutionRole" 'resources = [aws_iam_role.lambda.arn]'
+
+assert_statement_contains "ReadDeploymentRole" 'resources = [aws_iam_role.github_deploy.arn]'
+assert_statement_contains "ReadDeploymentRole" '"iam:GetRole"'
+assert_statement_contains "ReadDeploymentRole" '"iam:GetRolePolicy"'
+assert_statement_not_contains "ReadDeploymentRole" '"iam:PutRolePolicy"'
+assert_statement_not_contains "ReadDeploymentRole" '"iam:DeleteRolePolicy"'
+assert_statement_not_contains "ReadDeploymentRole" '"iam:UpdateAssumeRolePolicy"'
+
+assert_statement_contains "ManageMediaBucketConfiguration" 'resources = [aws_s3_bucket.media.arn]'
+assert_statement_not_contains "ManageMediaBucketConfiguration" '"s3:PutObject"'
+assert_statement_not_contains "ManageMediaBucketConfiguration" '"s3:DeleteObject"'
+assert_statement_contains "ManageSiteBucket" '"s3:PutObject"'
+assert_statement_contains "ManageSiteBucket" '"${aws_s3_bucket.site.arn}/*"'
+assert_statement_not_contains "ManageSiteBucket" 'aws_s3_bucket.media.arn'
 
 echo "Infrastructure config regression tests passed."
