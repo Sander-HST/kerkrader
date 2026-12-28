@@ -20,6 +20,7 @@ export const RESEARCH_SCOPES = [
 	"churches:create-draft",
 	"churches:update-draft",
 	"research:write",
+	"media:import",
 ] as const;
 
 export type ResearchScope = typeof RESEARCH_SCOPES[number];

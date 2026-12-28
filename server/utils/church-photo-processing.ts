@@ -6,6 +6,7 @@ const MAX_IMAGE_PIXELS = 25_000_000;
 const MAX_IMAGE_DIMENSION = 10_000;
 const MAX_ORIGINAL_WEBP_BYTES = 4 * 1024 * 1024;
 const MAX_THUMBNAIL_WEBP_BYTES = 768 * 1024;
+const MAX_IMAGE_PROCESSING_SECONDS = 2;
 
 const MIME_FORMATS: Record<string, string> = {
 	"image/jpeg": "jpeg",
@@ -24,7 +25,7 @@ export async function processChurchPhoto(input: Buffer, contentType: string | un
 			failOn: "error",
 			limitInputPixels: MAX_IMAGE_PIXELS,
 			sequentialRead: true,
-		}).metadata();
+		}).timeout({ seconds: MAX_IMAGE_PROCESSING_SECONDS }).metadata();
 	} catch {
 		throw createError({ statusCode: 400, statusMessage: "De afbeelding kan niet worden gelezen." });
 	}
@@ -46,6 +47,7 @@ export async function processChurchPhoto(input: Buffer, contentType: string | un
 			limitInputPixels: MAX_IMAGE_PIXELS,
 			sequentialRead: true,
 		})
+			.timeout({ seconds: MAX_IMAGE_PROCESSING_SECONDS })
 			.rotate()
 			.webp({ quality: 86, effort: 4 })
 			.toBuffer();
@@ -54,6 +56,7 @@ export async function processChurchPhoto(input: Buffer, contentType: string | un
 			limitInputPixels: MAX_IMAGE_PIXELS,
 			sequentialRead: true,
 		})
+			.timeout({ seconds: MAX_IMAGE_PROCESSING_SECONDS })
 			.rotate()
 			.resize({ width: 640, height: 640, fit: "inside", withoutEnlargement: true })
 			.webp({ quality: 78, effort: 4 })

@@ -55,6 +55,8 @@ export function hasPrimaryChurchPhoto(management: ChurchManagementRecord): boole
 	return Boolean(primary &&
 		/^media\/churches\/[0-9a-f-]{36}\/original\.webp$/.test(primary.originalKey) &&
 		/^media\/churches\/[0-9a-f-]{36}\/thumbnail\.webp$/.test(primary.thumbnailKey) &&
+		primary.reviewStatus !== "pending" &&
+		primary.reviewStatus !== "rejected" &&
 		["source", "creator", "license", "attribution", "description"]
 			.every((field) => typeof primary[field as keyof typeof primary] === "string" &&
 				Boolean(String(primary[field as keyof typeof primary]).trim())));

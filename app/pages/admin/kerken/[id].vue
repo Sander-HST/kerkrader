@@ -242,6 +242,11 @@
 						<div class="photo-item__details">
 							<strong>{{ photo.description }}</strong>
 							<span>{{ photo.attribution }} · {{ photo.license }}</span>
+							<span v-if="photo.reviewStatus === 'pending'" role="status">Importfoto · wacht op menselijke controle</span>
+							<span v-else-if="photo.reviewStatus === 'approved'">Importfoto · gecontroleerd</span>
+							<span v-else-if="photo.reviewStatus === 'rejected'">Importfoto · afgewezen</span>
+							<a v-if="photo.source" :href="photo.source" target="_blank" rel="noopener noreferrer">Bronpagina openen</a>
+							<a v-if="photo.licenseUrl" :href="photo.licenseUrl" target="_blank" rel="noopener noreferrer">Licentievoorwaarden openen</a>
 							<label class="photo-primary">
 								<input
 									type="radio"
@@ -254,6 +259,20 @@
 							</label>
 						</div>
 						<div class="photo-item__actions">
+							<button
+								v-if="photo.reviewStatus === 'pending'"
+								type="button"
+								class="button button--primary"
+								:disabled="photoSaving || uploading"
+								@click="reviewPhoto(photo, 'approved')"
+							>Goedkeuren</button>
+							<button
+								v-if="photo.reviewStatus === 'pending'"
+								type="button"
+								class="button button--secondary"
+								:disabled="photoSaving || uploading"
+								@click="reviewPhoto(photo, 'rejected')"
+							>Afwijzen</button>
 							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading || index === 0" :aria-label="`Verplaats ${photo.description} omhoog`" @click="movePhoto(index, -1)">Omhoog</button>
 							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading || index === form.photos.length - 1" :aria-label="`Verplaats ${photo.description} omlaag`" @click="movePhoto(index, 1)">Omlaag</button>
 							<button type="button" class="button button--secondary" :disabled="photoSaving || uploading" :aria-label="`Verwijder ${photo.description}`" @click="removePhoto(photo)">Verwijderen</button>
@@ -333,6 +352,9 @@ interface ChurchPhoto {
 	license: string;
 	attribution: string;
 	description: string;
+	imageUrl?: string;
+	licenseUrl?: string;
+	reviewStatus?: "pending" | "approved" | "rejected";
 }
 
 interface PhotoPreview {
@@ -741,6 +763,26 @@ async function removePhoto(photo: ChurchPhoto) {
 			headers: { "x-csrf-token": csrfToken.value },
 			body: { version: form.version },
 		});
+		applySavedChurch(saved);
+	} catch (cause) {
+		error.value = apiError(cause);
+	} finally {
+		photoSaving.value = false;
+	}
+}
+
+async function reviewPhoto(photo: ChurchPhoto, reviewStatus: "approved" | "rejected") {
+	photoSaving.value = true;
+	error.value = "";
+	try {
+		const saved = await $fetch<ChurchForm>(
+			`/api/admin/churches/${route.params.id}/photos/${photo.id}/review`,
+			{
+				method: "PATCH",
+				headers: { "x-csrf-token": csrfToken.value },
+				body: { version: form.version, reviewStatus },
+			},
+		);
 		applySavedChurch(saved);
 	} catch (cause) {
 		error.value = apiError(cause);

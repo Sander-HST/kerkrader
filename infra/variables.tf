@@ -76,6 +76,12 @@ variable "dynamodb_research_integrations_table_name" {
   default     = "research-integrations"
 }
 
+variable "dynamodb_media_cleanups_table_name" {
+  description = "Name of the durable church media cleanup work table."
+  type        = string
+  default     = "media-cleanups"
+}
+
 variable "log_retention_days" {
   description = "CloudWatch log retention period."
   type        = number

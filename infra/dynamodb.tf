@@ -68,3 +68,30 @@ resource "aws_dynamodb_table" "research_integrations" {
 
   tags = local.common_tags
 }
+
+resource "aws_dynamodb_table" "media_cleanups" {
+  name                        = var.dynamodb_media_cleanups_table_name
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "id"
+  deletion_protection_enabled = true
+
+  attribute {
+    name = "id"
+    type = "S"
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+
+  on_demand_throughput {
+    max_read_request_units  = var.dynamodb_max_read_request_units
+    max_write_request_units = var.dynamodb_max_write_request_units
+  }
+
+  tags = local.common_tags
+}

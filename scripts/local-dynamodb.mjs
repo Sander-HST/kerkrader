@@ -15,6 +15,7 @@ export const churchesTable = process.env.NUXT_DYNAMODB_CHURCHES_TABLE || process
 export const sessionsTable = process.env.NUXT_DYNAMODB_SESSIONS_TABLE || process.env.DYNAMODB_SESSIONS_TABLE || "game-sessions";
 export const challengesTable = process.env.NUXT_DYNAMODB_CHALLENGES_TABLE || process.env.DYNAMODB_CHALLENGES_TABLE || "daily-challenges";
 export const researchIntegrationsTable = process.env.NUXT_DYNAMODB_RESEARCH_INTEGRATIONS_TABLE || "research-integrations";
+export const mediaCleanupsTable = process.env.NUXT_DYNAMODB_MEDIA_CLEANUPS_TABLE || "media-cleanups";
 export const client = new DynamoDBClient({
 	region: process.env.NUXT_AWS_REGION || process.env.AWS_REGION || "eu-west-1",
 	endpoint,

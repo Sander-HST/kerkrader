@@ -34,9 +34,25 @@ data "aws_iam_policy_document" "lambda_runtime" {
   }
 
   statement {
-    sid       = "TransactResearchDraftWrites"
-    actions   = ["dynamodb:TransactWriteItems"]
-    resources = [aws_dynamodb_table.churches.arn, aws_dynamodb_table.research_integrations.arn]
+    sid       = "ManageMediaCleanupRecords"
+    actions   = ["dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.media_cleanups.arn]
+  }
+
+  statement {
+    sid     = "TransactResearchDraftWrites"
+    actions = ["dynamodb:TransactWriteItems"]
+    resources = [
+      aws_dynamodb_table.churches.arn,
+      aws_dynamodb_table.research_integrations.arn,
+      aws_dynamodb_table.media_cleanups.arn,
+    ]
+  }
+
+  statement {
+    sid       = "WriteChurchMedia"
+    actions   = ["s3:DeleteObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.media.arn}/media/churches/*"]
   }
 
   statement {

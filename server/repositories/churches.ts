@@ -50,6 +50,9 @@ export type ChurchPhotoMetadata = {
 	license: string;
 	attribution: string;
 	description: string;
+	imageUrl?: string;
+	licenseUrl?: string;
+	reviewStatus?: "pending" | "approved" | "rejected";
 };
 
 export type ChurchManagementRecord = {
