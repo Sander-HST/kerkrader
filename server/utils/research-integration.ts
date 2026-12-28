@@ -34,7 +34,8 @@ let failureAuditWindow = -1;
 let failureAuditCount = 0;
 const MAX_UNAUTHENTICATED_FAILURE_AUDITS_PER_MINUTE = 20;
 let throttledAuditWindow = -1;
-const throttledAuditActions = new Set<string>();
+const throttledAuditServicesAndActions = new Set<string>();
+let throttledAuditCapacityLogged = false;
 let admissionWindow = -1;
 let admissionCount = 0;
 const MAX_TOKEN_LOOKUPS_PER_MINUTE = 300;
@@ -341,14 +342,29 @@ function allowUnauthenticatedFailureAudit(now = Date.now()): boolean {
 	return true;
 }
 
-function allowThrottledFailureAudit(action: string, now = Date.now()): boolean {
+function allowThrottledFailureAudit(serviceId: string, action: string, now = Date.now()): boolean {
 	const window = Math.floor(now / 60_000);
 	if (window !== throttledAuditWindow) {
 		throttledAuditWindow = window;
-		throttledAuditActions.clear();
+		throttledAuditServicesAndActions.clear();
+		throttledAuditCapacityLogged = false;
 	}
-	if (throttledAuditActions.has(action)) return false;
-	throttledAuditActions.add(action);
+	const key = `${serviceId}:${action}`;
+	if (throttledAuditServicesAndActions.has(key)) return false;
+	if (throttledAuditServicesAndActions.size >= MAX_TOKEN_LOOKUPS_PER_MINUTE) {
+		if (!throttledAuditCapacityLogged) {
+			throttledAuditCapacityLogged = true;
+			console.error(JSON.stringify({
+				event: "research_integration_throttled_audit_capacity_exceeded",
+				serviceId,
+				action,
+				outcome: "failure",
+				statusCode: 429,
+			}));
+		}
+		return false;
+	}
+	throttledAuditServicesAndActions.add(key);
 	return true;
 }
 
@@ -391,7 +407,7 @@ export async function runResearchRequest<T>(
 		const audit = auditEvent(principal?.id ?? null, options.action, target, "failure", statusCode);
 		if (!principal) {
 			if (allowUnauthenticatedFailureAudit()) await recordAuditOrLog(event, audit);
-		} else if (statusCode !== 429 || allowThrottledFailureAudit(options.action)) {
+		} else if (statusCode !== 429 || allowThrottledFailureAudit(principal.id, options.action)) {
 			await recordAuditOrLog(event, audit);
 		}
 		if (safeClientError) {

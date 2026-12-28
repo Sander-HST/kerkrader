@@ -648,44 +648,65 @@ test("Google OIDC login, allowlist revocation, CSRF and logout use the admin ses
 		headers: { authorization: "Bearer " + expiredToken.token },
 	})).status, 401);
 
-	const rateToken = await issueResearchToken("rate-limit integration test", ["churches:create-draft"]);
-	const rateResponses = [];
-	for (let index = 0; index < 11; index += 1) {
-		rateResponses.push(await fetch(serviceURL, {
-			method: "POST",
-			headers: { authorization: "Bearer " + rateToken.token, "content-type": "application/json" },
-			body: "{}",
-		}));
+	const rateTokens = await Promise.all([
+		issueResearchToken("rate-limit integration test 1", ["churches:create-draft"]),
+		issueResearchToken("rate-limit integration test 2", ["churches:create-draft"]),
+	]);
+	const remainingWindow = 60_000 - (Date.now() % 60_000);
+	if (remainingWindow < 5_000) {
+		await new Promise((resolveWait) => setTimeout(resolveWait, remainingWindow + 100));
 	}
-	assert.ok(rateResponses.slice(0, 10).every((response) => response.status === 400));
-	assert.equal(rateResponses[10].status, 429);
-	for (let index = 0; index < 3; index += 1) {
-		assert.equal((await fetch(serviceURL, {
-			method: "POST",
-			headers: { authorization: "Bearer " + rateToken.token, "content-type": "application/json" },
-			body: "{}",
-		})).status, 429);
+	for (const token of rateTokens) {
+		const rateResponses = [];
+		for (let index = 0; index < 14; index += 1) {
+			rateResponses.push(await fetch(serviceURL, {
+				method: "POST",
+				headers: { authorization: "Bearer " + token.token, "content-type": "application/json" },
+				body: "{}",
+			}));
+		}
+		assert.ok(rateResponses.slice(0, 10).every((response) => response.status === 400));
+		assert.ok(rateResponses.slice(10).every((response) => response.status === 429));
 	}
 
-	const tokenListResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens`, {
-		headers: { cookie: adminCookie },
-	});
-	assert.equal(tokenListResponse.status, 200);
-	const tokenList = await tokenListResponse.json();
-	assert.ok(tokenList.items.some((item) => item.id === serviceToken.id));
-	assert.ok(!JSON.stringify(tokenList).includes(serviceToken.token));
-	const auditScan = await dynamodbDocument.send(new ScanCommand({
-		TableName: researchIntegrationsTable,
-		Limit: 100,
-		FilterExpression: "#recordType = :audit",
-		ExpressionAttributeNames: { "#recordType": "recordType" },
-		ExpressionAttributeValues: { ":audit": "audit" },
-	}));
-	const auditEvents = auditScan.Items ?? [];
+	const listedTokens = [];
+	let tokenCursor;
+	do {
+		const params = new URLSearchParams();
+		if (tokenCursor) params.set("cursor", tokenCursor);
+		const tokenListResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens?${params}`, {
+			headers: { cookie: adminCookie },
+		});
+		assert.equal(tokenListResponse.status, 200);
+		const tokenList = await tokenListResponse.json();
+		listedTokens.push(...tokenList.items);
+		tokenCursor = tokenList.nextCursor;
+	} while (tokenCursor);
+	assert.ok(listedTokens.some((item) => item.id === serviceToken.id));
+	assert.ok(!JSON.stringify(listedTokens).includes(serviceToken.token));
+	const auditEvents = [];
+	let auditCursor;
+	do {
+		const auditScan = await dynamodbDocument.send(new ScanCommand({
+			TableName: researchIntegrationsTable,
+			Limit: 100,
+			FilterExpression: "#recordType = :audit",
+			ExpressionAttributeNames: { "#recordType": "recordType" },
+			ExpressionAttributeValues: { ":audit": "audit" },
+			ExclusiveStartKey: auditCursor,
+		}));
+		auditEvents.push(...auditScan.Items ?? []);
+		auditCursor = auditScan.LastEvaluatedKey;
+	} while (auditCursor);
 	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 401));
 	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 403));
 	assert.ok(auditEvents.some((item) => item.outcome === "failure" && item.statusCode === 429));
-	assert.equal(auditEvents.filter((item) => item.serviceId === rateToken.id && item.statusCode === 429).length, 1);
+	for (const token of rateTokens) {
+		const throttled = auditEvents.filter((item) =>
+			item.serviceId === token.id && item.action === "create-draft-church" &&
+			item.outcome === "failure" && item.statusCode === 429);
+		assert.equal(throttled.length, 1);
+	}
 	assert.ok(!JSON.stringify(auditEvents).includes(serviceToken.token));
 
 	const revokedTokenResponse = await fetch(`${baseURL}/api/admin/integrations/research/tokens/${serviceToken.id}`, {
