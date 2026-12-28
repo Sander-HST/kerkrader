@@ -21,6 +21,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	const gameDate = useState<string | null>("daily-game-date", () => null);
 	const notice = useState<string | null>("daily-game-notice", () => null);
 	const submitting = useState<boolean>("daily-game-submitting", () => false);
+	const recoveryRequired = useState<boolean>("daily-game-recovery-required", () => false);
 	const challenge = useState<DailyChallenge | null>("daily-game-challenge", () => null);
 	const currentPrompt = useState<ChurchPrompt | null>("daily-game-prompt", () => null);
 	const revealResult = useState<RoundResult | null>("daily-game-reveal", () => null);
@@ -53,10 +54,16 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 			if (!draft || typeof draft !== "object" || !("date" in draft) || !("roundIndex" in draft) ||
 				!("coordinates" in draft) || draft.date !== active.challengeDate || draft.roundIndex !== active.roundIndex ||
 				!draft.coordinates || typeof draft.coordinates !== "object" ||
-				!("lat" in draft.coordinates) || !("lng" in draft.coordinates)) return active;
+				!("lat" in draft.coordinates) || !("lng" in draft.coordinates)) {
+				window.localStorage.removeItem(DRAFT_KEY);
+				return active;
+			}
 			const { lat, lng } = draft.coordinates;
 			if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng) ||
-				lat < -90 || lat > 90 || lng < -180 || lng > 180) return active;
+				lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+				window.localStorage.removeItem(DRAFT_KEY);
+				return active;
+			}
 			return { ...active, draftGuess: { lat, lng } };
 		} catch (error) {
 			console.error("De lokale marker kon niet worden gelezen.", error);
@@ -84,6 +91,14 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 
 	async function restoreForDate(date: string): Promise<void> {
 		initialized.value = false;
+		if (gameDate.value && gameDate.value !== date) {
+			session.value = null;
+			challenge.value = null;
+			currentPrompt.value = null;
+			revealResult.value = null;
+			gameResult.value = null;
+			saveDraft();
+		}
 		try {
 			window.localStorage.removeItem(LEGACY_SESSION_KEY);
 		} catch (error) {
@@ -107,11 +122,14 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 				notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
 			}
 			session.value = restored ? restoreDraft(restored) : null;
+			if (!restored || restored.state !== "guessing") saveDraft();
 			gameDate.value = challenge.value.date;
 			await refreshProviderViews();
 			initialized.value = true;
+			recoveryRequired.value = false;
 		} catch (error) {
 			console.error("De uitdaging kon niet worden geladen.", error);
+			if (session.value) recoveryRequired.value = true;
 			notice.value = statusCode(error) === 503
 				? "De uitdaging is tijdelijk niet beschikbaar. Probeer het later opnieuw."
 				: "De uitdaging laden is niet gelukt. Controleer je verbinding en probeer opnieuw.";
@@ -126,21 +144,30 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	}
 
 	async function retry(): Promise<void> {
-		initialized.value = false;
-		notice.value = null;
-		await ensureToday();
+		if (submitting.value) return;
+		submitting.value = true;
+		try {
+			initialized.value = false;
+			notice.value = null;
+			await ensureToday();
+		} finally {
+			submitting.value = false;
+		}
 	}
 
 	async function recover(error: unknown, message: string): Promise<void> {
 		console.error(message, error);
+		recoveryRequired.value = true;
 		notice.value = statusCode(error) === 503
 			? "De uitdaging is tijdelijk niet beschikbaar. Probeer het later opnieuw."
 			: message;
 		try {
 			const restored = await provider.restoreGame();
 			session.value = restored ? restoreDraft(restored) : null;
+			if (!restored || restored.state !== "guessing") saveDraft();
 			await refreshProviderViews();
 			if (!restored && statusCode(error) !== 503) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+			recoveryRequired.value = false;
 		} catch (restoreError) {
 			if (restoreError && typeof restoreError === "object" && "statusCode" in restoreError && restoreError.statusCode === 410) {
 				session.value = null;
@@ -148,14 +175,16 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 				saveDraft();
 				await refreshProviderViews();
 				if (statusCode(error) !== 503) notice.value = "Je sessie is verlopen. Start de uitdaging opnieuw.";
+				recoveryRequired.value = false;
 			} else {
 				console.error("De spelvoortgang kon niet worden hersteld.", restoreError);
+				notice.value = "Je voortgang kon niet worden gecontroleerd. Probeer opnieuw voordat je verder speelt.";
 			}
 		}
 	}
 
 	async function startGame(): Promise<void> {
-		if (submitting.value) return;
+		if (submitting.value || recoveryRequired.value) return;
 		submitting.value = true;
 		try {
 			await ensureToday();
@@ -174,7 +203,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 
 	function selectGuess(coordinates: Coordinates | null): void {
 		if (getAmsterdamDate() !== gameDate.value) { void ensureToday(); return; }
-		if (!session.value || session.value.state !== "guessing") return;
+		if (submitting.value || recoveryRequired.value || !session.value || session.value.state !== "guessing") return;
 		if (coordinates && (!Number.isFinite(coordinates.lat) || !Number.isFinite(coordinates.lng) ||
 			coordinates.lat < -90 || coordinates.lat > 90 || coordinates.lng < -180 || coordinates.lng > 180)) return;
 		session.value = {
@@ -185,7 +214,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	}
 
 	async function confirmGuess(coordinates: Coordinates): Promise<void> {
-		if (submitting.value) return;
+		if (submitting.value || recoveryRequired.value) return;
 		submitting.value = true;
 		try {
 			await ensureToday();
@@ -204,7 +233,7 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 	}
 
 	async function continueGame(): Promise<void> {
-		if (submitting.value) return;
+		if (submitting.value || recoveryRequired.value) return;
 		submitting.value = true;
 		try {
 			await ensureToday();
@@ -222,8 +251,8 @@ export function useDailyGame(provider: GameProvider = apiGameProvider) {
 
 	onMounted(() => {
 		void ensureToday();
-		rolloverTimer = window.setInterval(() => { void ensureToday(); }, 30_000);
+		rolloverTimer = window.setInterval(() => { if (!submitting.value) void ensureToday(); }, 30_000);
 	});
 	onUnmounted(() => { if (rolloverTimer !== undefined) window.clearInterval(rolloverTimer); });
-	return { challenge, initialized, session, notice, submitting, currentPrompt, revealResult, gameResult, startGame, selectGuess, confirmGuess, continueGame, retry };
+	return { challenge, initialized, session, notice, submitting, recoveryRequired, currentPrompt, revealResult, gameResult, startGame, selectGuess, confirmGuess, continueGame, retry };
 }

@@ -36,7 +36,7 @@ const props = defineProps<{
 
 const rounds = 5;
 const completedCount = computed(() =>
-	props.state === "completed" ? rounds : props.current - 1,
+	props.state === "completed" ? rounds : props.current - (props.state === "revealing" ? 0 : 1),
 );
 const label = computed(
 	() =>

@@ -10,6 +10,9 @@
 
 		<main class="game-main">
 			<p v-if="notice" class="notice" role="status">{{ notice }}</p>
+			<button v-if="recoveryRequired" class="button button--secondary" type="button" :disabled="submitting" @click="retry">
+				{{ submitting ? "Voortgang controleren…" : "Controleer je voortgang opnieuw" }}
+			</button>
 			<template v-if="session && currentPrompt">
 				<GameProgress
 					:current="session.roundIndex + 1"
@@ -47,7 +50,7 @@
 							:guess="selectedGuess"
 							:result="revealResult"
 							:reveal="session.state === 'revealing'"
-							:allow-guess="session.state === 'guessing' && !submitting"
+							:allow-guess="session.state === 'guessing' && initialized && !submitting && !recoveryRequired"
 							:animate-reveal="freshReveal"
 							@guess="updateSelectedGuess"
 						/>
@@ -81,7 +84,7 @@
 								v-if="session.state === 'guessing'"
 								class="button button--primary"
 								type="button"
-								:disabled="!selectedGuess || submitting"
+								:disabled="!selectedGuess || !initialized || submitting || recoveryRequired"
 								@click="submitGuess"
 							>
 								{{ submitting ? "Je gok wordt vastgelegd…" : "Bevestig je gok" }}
@@ -90,7 +93,7 @@
 								v-else
 								class="button button--primary"
 								type="button"
-								:disabled="submitting"
+								:disabled="!initialized || submitting || recoveryRequired || !revealResult"
 								@click="advance"
 							>
 								{{ isLastRound ? "Bekijk je resultaat" : "Volgende kerk" }}
@@ -104,7 +107,8 @@
 				<p v-if="notice">{{ notice }}</p>
 				<p v-else-if="initialized && !session">Er staat een uitdaging voor je klaar.</p>
 				<p v-else>Je uitdaging wordt klaargezet…</p>
-				<button v-if="notice || (initialized && !session)" class="button button--primary" type="button" :disabled="submitting" @click="startGame">Start de uitdaging</button>
+				<button v-if="!initialized && notice && !recoveryRequired" class="button button--primary" type="button" :disabled="submitting" @click="retry">Probeer opnieuw</button>
+				<button v-else-if="initialized && !session && !recoveryRequired" class="button button--primary" type="button" :disabled="submitting" @click="startGame">Start de uitdaging</button>
 			</div>
 		</main>
 	</div>
@@ -120,12 +124,14 @@ const {
 	session,
 	notice,
 	submitting,
+	recoveryRequired,
 	currentPrompt,
 	revealResult,
 	startGame,
 	selectGuess,
 	confirmGuess,
 	continueGame,
+	retry,
 } = useDailyGame();
 const selectedGuess = ref<Coordinates | null>(null);
 const freshReveal = ref(false);
@@ -133,7 +139,7 @@ const displayedScore = ref(0);
 let scoreFrame: number | undefined;
 
 watch(
-	() => [session.value?.roundIndex, session.value?.rounds[session.value.roundIndex]?.guess],
+	() => [session.value?.roundIndex, session.value?.state, session.value?.draftGuess, session.value?.rounds[session.value.roundIndex]?.guess],
 	() => {
 		const activeSession = session.value;
 		selectedGuess.value = activeSession
@@ -192,7 +198,6 @@ async function submitGuess(): Promise<void> {
 }
 
 function updateSelectedGuess(coordinates: Coordinates | null): void {
-	selectedGuess.value = coordinates;
 	selectGuess(coordinates);
 }
 
@@ -206,9 +211,31 @@ async function advance(): Promise<void> {
 	}
 }
 
+function handleEnter(event: KeyboardEvent): void {
+	if (event.key !== "Enter" || event.repeat || event.defaultPrevented ||
+		event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+		document.querySelector("dialog[open]") ||
+		(event.target !== document.body && event.target !== document.documentElement && event.target !== document.querySelector("main"))) return;
+	if (!initialized.value || submitting.value || recoveryRequired.value) return;
+	if (session.value?.state === "guessing" && selectedGuess.value) {
+		event.preventDefault();
+		void submitGuess();
+	} else if (session.value?.state === "revealing" && revealResult.value) {
+		event.preventDefault();
+		void advance();
+	}
+}
+
 onMounted(async () => {
+	window.addEventListener("keydown", handleEnter);
 	await startGame();
 	if (session.value?.state === "completed") void navigateTo("/resultaat");
 });
-onUnmounted(() => { if (scoreFrame !== undefined) cancelAnimationFrame(scoreFrame); });
+watch(() => session.value?.state, (state) => {
+	if (state === "completed" && initialized.value) void navigateTo("/resultaat");
+});
+onUnmounted(() => {
+	window.removeEventListener("keydown", handleEnter);
+	if (scoreFrame !== undefined) cancelAnimationFrame(scoreFrame);
+});
 </script>
