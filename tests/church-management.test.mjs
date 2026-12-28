@@ -16,6 +16,7 @@ import {
 	sourceReferenceCount,
 	updateResearchIdentifier,
 } from "../app/utils/church-research-editor.ts";
+import { buildAdminDashboard, dashboardToday, offsetDashboardDate } from "../server/utils/admin-dashboard.ts";
 import sharp from "sharp";
 
 const legacyChurch = {
@@ -394,4 +395,76 @@ test("photo processing validates actual format and outputs metadata-free bounded
 	await assert.rejects(processChurchPhoto(input, "image/png"), { statusCode: 400 });
 	await assert.rejects(processChurchPhoto(Buffer.from("not an image"), "image/jpeg"), { statusCode: 400 });
 	await assert.rejects(processChurchPhoto(input, "image/svg+xml"), { statusCode: 415 });
+});
+
+test("dashboard calendar covers the next 30 civil days and forward streak is not limited to 30", () => {
+	const today = "2026-03-28";
+	const challenges = Array.from({ length: 42 }, (_, index) => ({
+		id: offsetDashboardDate(today, index),
+		status: "published",
+	}));
+	challenges.push({ id: offsetDashboardDate(today, 42), status: "draft" });
+	const dashboard = buildAdminDashboard(today, [], challenges, false);
+	assert.deepEqual(dashboard.catalog, { total: 0, available: 0, eligible: 0, draft: 0, archived: 0 });
+	assert.equal(dashboard.consecutivePublishedDays, 42);
+	assert.equal(dashboard.days.length, 30);
+	assert.deepEqual(dashboard.days.at(-1), { date: "2026-04-26", status: "published" });
+	const gaps = buildAdminDashboard(today, [], [
+		{ id: offsetDashboardDate(today, -1), status: "published" },
+		{ id: today, status: "published" },
+		{ id: "2026-03-30", status: "draft" },
+		{ id: "2026-03-31", status: "published" },
+	], false);
+	assert.equal(gaps.consecutivePublishedDays, 1);
+	assert.deepEqual(gaps.days.slice(0, 4), [
+		{ date: today, status: "published" },
+		{ date: "2026-03-29", status: "missing" },
+		{ date: "2026-03-30", status: "draft" },
+		{ date: "2026-03-31", status: "published" },
+	]);
+	assert.equal(buildAdminDashboard(today, [], challenges.slice(1), false).consecutivePublishedDays, 0);
+	assert.equal(buildAdminDashboard(today, [], [{ id: today, status: "draft" }], false).consecutivePublishedDays, 0);
+});
+
+test("dashboard today follows Amsterdam midnight and civil-date arithmetic crosses DST and years", () => {
+	assert.equal(dashboardToday(new Date("2026-03-28T22:59:59Z")), "2026-03-28");
+	assert.equal(dashboardToday(new Date("2026-03-28T23:00:00Z")), "2026-03-29");
+	assert.equal(dashboardToday(new Date("2026-10-25T22:59:59Z")), "2026-10-25");
+	assert.equal(dashboardToday(new Date("2026-10-25T23:00:00Z")), "2026-10-26");
+	assert.equal(offsetDashboardDate("2026-12-31", 1), "2027-01-01");
+	assert.equal(offsetDashboardDate("2026-03-30", -1), "2026-03-29");
+});
+
+test("dashboard catalog eligibility uses publication validation and local legacy fixtures", () => {
+	const key = "12345678-1234-1234-1234-123456789abc";
+	const photo = {
+		id: key,
+		originalKey: `media/churches/${key}/original.webp`,
+		thumbnailKey: `media/churches/${key}/thumbnail.webp`,
+		source: "Source",
+		creator: "Creator",
+		license: "Permission",
+		attribution: "Credit",
+		description: "Front view",
+	};
+	const legacy = { ...legacyChurch, id: "rolduc" };
+	const management = {
+		status: "available", place: "Kerkrade", country: "Nederland", address: "", difficulty: null,
+		tags: [], photos: [photo], primaryPhotoId: photo.id, version: 1,
+	};
+	const managed = { ...legacy, id: "managed", management };
+	const churches = [
+		legacy,
+		{ ...legacy, id: "not-an-allowed-fixture" },
+		managed,
+		{ ...managed, id: "alternate", management: { ...management, primaryPhotoId: null } },
+		{ ...managed, id: "uncredited", management: { ...management, photos: [{ ...photo, attribution: "" }] } },
+		{ ...managed, id: "bad-coordinates", coordinates: { lat: 91, lng: 5 } },
+		{ ...managed, id: "disabled", enabled: false },
+		{ ...managed, id: "draft", enabled: false, management: { ...management, status: "draft" } },
+		{ ...legacy, id: "old-disabled", enabled: false },
+	];
+	const local = buildAdminDashboard("2026-01-01", churches, [], true);
+	assert.deepEqual(local.catalog, { total: 9, available: 7, eligible: 3, draft: 1, archived: 1 });
+	assert.equal(buildAdminDashboard("2026-01-01", churches, [], false).catalog.eligible, 2);
 });
