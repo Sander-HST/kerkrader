@@ -295,16 +295,6 @@ async function retryMap(): Promise<void> {
 	if (retrying.value) return;
 	retrying.value = true;
 	mapNotice.value = "";
-	if (customMap && customMaplibre) {
-		try {
-			customMap.setStyle(createAtlasStyle(archiveUrl.value, glyphsAvailable.value ? glyphsUrl : ""));
-			retrying.value = false;
-		} catch {
-			showMapError("De historische kaart kon niet worden herladen. Controleer de verbinding en probeer het opnieuw.");
-		}
-		retrying.value = false;
-		return;
-	}
 	clearCustomMap();
 	await initializeCustomMap();
 }
