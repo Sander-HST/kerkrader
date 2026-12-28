@@ -7,7 +7,7 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 | Route | Current behavior |
 | --- | --- |
 | `GET /api/health` | Returns a basic application health response. |
-| `GET /api/health/database` | Checks whether the configured DynamoDB table can be described; returns an error if it is unavailable. |
+| `GET /api/health/database` | Checks that the configured churches and challenges tables can be described and are active; returns 503 otherwise. |
 | `GET /api/daily` | Returns Amsterdam-day challenge metadata and safe prompts. |
 | `POST /api/game/start` | Starts or resumes an anonymous session. |
 | `GET /api/game` | Restores the current safe session and prompt. |
@@ -29,7 +29,9 @@ This directory contains Nitro gameplay handlers and the DynamoDB access layer.
 
 The API-backed provider uses an HttpOnly session cookie; unrevealed answers remain server-side.
 
-Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It checks the encrypted admin cookie and the live email allowlist on each request and rejects cross-origin mutations. Admin sessions use the separate `kerkrader_admin` cookie and never reuse the game session or persist OIDC tokens. See [Development](../docs/DEVELOPMENT.md) for the OIDC dependency choice, environment variables, Google Cloud setup, and production forwarding requirements.
+Admin handlers must use `requireAdmin(event)` from `utils/admin-auth.ts`. It checks the encrypted admin cookie and the configured email allowlist on each request and rejects cross-origin mutations. Admin sessions use the separate `kerkrader_admin` cookie and never reuse the game session or persist OIDC tokens. See [Development](../docs/DEVELOPMENT.md) for the OIDC dependency choice, environment variables, Google Cloud setup, and production forwarding requirements.
+
+When `NUXT_ADMIN_SECRET_ID` is set, admin and sign-in requests load the configured Secrets Manager `SecretString` JSON with `NUXT_APP_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET`, and `NUXT_ADMIN_EMAILS`. `NUXT_APP_URL` remains a separate environment setting. Values are cached for at most five minutes; failed refreshes fail closed, and rotating the session secret invalidates existing admin sessions. Without a secret ID, local environment configuration remains supported.
 
 ## Data access
 
@@ -41,8 +43,8 @@ Church records store media as relative `media/churches/{opaque-uuid}/original.we
 
 `utils/church-photo-processing.ts` restricts uploads to bounded JPEG/PNG/WebP input, verifies decoded format and dimensions with Sharp, re-encodes WebP original/thumbnail buffers, and strips image metadata before storage. `utils/church-media-storage.ts` shares an AWS SDK S3 client at module scope. Local mode uses the MinIO endpoint and development-only credentials; production must use the Lambda IAM role. The API accepts no object keys from clients and does not store raw uploads. Failed writes and conditional catalog commits trigger best-effort deletion of only the newly generated objects; photo removal keeps object bytes so active snapshots remain valid.
 
-The production Lambda role currently has no S3 permissions. The infrastructure owner must add only `s3:PutObject` and `s3:DeleteObject` for `media/churches/*` in the private media bucket, and forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached CloudFront `/api/*` behavior. `Content-Type`, cookies, query strings, and `Origin` are already forwarded. The upload is same-origin, so no MinIO/S3 browser CORS is required. Do not log request bodies, the photo metadata header, credentials, or object keys.
+Terraform configures the Lambda role for `s3:PutObject` and `s3:DeleteObject` on `media/churches/*` in the private media bucket. Deployment must forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached CloudFront `/api/*` behavior, along with `Content-Type`, cookies, query strings, and `Origin`. The upload is same-origin, so no MinIO/S3 browser CORS is required. Do not log request bodies, the photo metadata header, credentials, or object keys.
 
-The protected admin challenge workflow stores versioned date-keyed drafts and immutable published snapshots in the configured `daily-challenges` table. Public gameplay resolves the current Amsterdam date from the published snapshot and keeps answers server-side; missing dates use the transitional deterministic rotation documented in [Architecture](../docs/ARCHITECTURE.md). Church usage counts and latest dates are based on published schedules, not player activity. Production table provisioning and scoped Lambda permissions remain infrastructure-owner work.
+The protected admin challenge workflow stores versioned date-keyed drafts and immutable published snapshots in the configured `daily-challenges` table. Public gameplay resolves the current Amsterdam date from the published snapshot and keeps answers server-side; missing publications trigger an atomic persisted fallback as documented in [Architecture](../docs/ARCHITECTURE.md). Church usage counts and latest dates are based on published schedules, not player activity. Production resources and permissions require deployment and verification.
 
 For local database setup and tests, see [Development](../docs/DEVELOPMENT.md). See the [root README](../README.md) for the project overview and [backend agent guidance](AGENTS.md) for implementation conventions.

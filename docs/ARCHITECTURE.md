@@ -61,7 +61,7 @@ The server stores the private catalog IDs, round state, guesses and scores in a 
 
 Google sign-in uses `openid-client` with authorization code, PKCE S256, state, and nonce. The library verifies the OIDC response and ID-token signature, issuer, audience, and expiry. The application requires the verified Google email claim and exact match against `NUXT_ADMIN_EMAILS` at sign-in and on every protected request. No OAuth tokens are persisted. H3 seals the separate `kerkrader_admin` cookie with private runtime `NUXT_APP_SECRET`; configure at least 32 random characters, preferably 32 random bytes encoded as hex. The admin cookie is HttpOnly, Secure in production, SameSite=Lax and expires within eight hours. The anonymous `kerkrader_session` cookie and game APIs remain separate.
 
-The configured production topology must continue to send `/api/*` to Lambda without caching and forward cookies, query strings, and `Origin`. The existing CloudFront API cache and origin-request policies provide those behaviors. Static `/admin` routes must resolve to their public S3 shell without server rendering or fetching private data. Production Lambda runtime variables and separate Google OAuth clients are documented in [Development](DEVELOPMENT.md); provisioning/configuring them is an infrastructure-owner follow-up, not part of this application change.
+The configured production topology sends `/api/*` to Lambda without caching and forwards cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. Static admin routes resolve to public S3 shells without server rendering or fetching private data. Production uses a separately provisioned Google OAuth client and an operator-populated Secrets Manager secret read on admin requests; the secret values are not Terraform inputs. See [Deployment](DEPLOYMENT.md). Live provisioning and verification remain operator work.
 
 ## Admin church catalog and media
 
@@ -91,7 +91,7 @@ Player counts, completion rates, scores, per-church distances, and dropout stati
 
 Photo uploads stream through the same-origin admin API with a 3 MiB body limit. Sharp validates the actual decoded JPEG/PNG/WebP format, dimensions and pixel count, applies orientation, and re-encodes metadata-free WebP original and thumbnail buffers before any S3 write. Each image gets a fresh opaque UUID prefix. The API accepts no object key from the browser; it writes only its generated `PutObject` keys. Failed partial writes or conditional catalog commits are rolled back using `DeleteObject`. Photo removal only updates DynamoDB metadata; existing objects are retained to preserve session references. There is no presigned upload, raw-object staging, public raw upload, or browser-to-S3 CORS.
 
-Production S3 permissions are not yet provisioned in the checked-in Terraform: the Lambda role currently has no S3 actions. Before production admin uploads, the infrastructure owner must add only `s3:PutObject` and `s3:DeleteObject` scoped to the media bucket's `media/churches/*` keys, keep the bucket private and CloudFront OAC read path, and forward `X-CSRF-Token` and `X-Photo-Metadata` through the uncached `/api/*` CloudFront behavior. Production must use Lambda IAM and its configured `NUXT_MEDIA_BUCKET`, with no static S3 credentials or endpoint. No infrastructure changes are included here; exact operations and runtime prerequisites are in [Development](DEVELOPMENT.md).
+Terraform scopes Lambda's `s3:PutObject` and `s3:DeleteObject` permissions to the media bucket's `media/churches/*` keys. The bucket remains private with CloudFront OAC reads. Production uses Lambda IAM and `NUXT_MEDIA_BUCKET`, without static S3 credentials or an endpoint. This configuration has not been verified by a production deployment.
 
 ## Runtime configuration
 
@@ -105,7 +105,7 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 | `NUXT_DYNAMODB_CHURCHES_TABLE` / `DYNAMODB_CHURCHES_TABLE` | Churches table name | Defaults to `churches`. |
 | `NUXT_DYNAMODB_SESSIONS_TABLE` / `DYNAMODB_SESSIONS_TABLE` | Sessions table name | Defaults to `game-sessions`. |
 | `NUXT_DYNAMODB_CHALLENGES_TABLE` / `DYNAMODB_CHALLENGES_TABLE` | Date-keyed challenge table name | Defaults to `daily-challenges`; private draft/published items, no TTL. |
-| `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side media writes | Local uses `church-media`; production Lambda config supplies the bucket name, but its role still needs object permissions. |
+| `NUXT_MEDIA_BUCKET` | Private media bucket name for server-side media writes | Local uses `church-media`; production Lambda config supplies the bucket name and scoped object permissions. |
 | `NUXT_MEDIA_ENDPOINT` | Optional S3-compatible endpoint | Local MinIO uses `http://localhost:9000`; leave unset in production. |
 | `NUXT_MEDIA_USE_LOCAL` | Enable path-style MinIO access and local-only credentials | Set to `true` only for local development; production uses the Lambda IAM role. |
 | `NUXT_MEDIA_ACCESS_KEY` / `NUXT_MEDIA_SECRET_KEY` | Local MinIO credentials | Server-only; the local example inherits development values from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. Do not set these in AWS. |
@@ -114,6 +114,7 @@ Nuxt runtime config maps environment variables in `nuxt.config.ts`:
 | `NUXT_APP_SECRET` | Private H3 sealed-session password for admin authentication | Must be at least 32 characters; use a stable random 32-byte value encoded as hex. |
 | `NUXT_OAUTH_GOOGLE_CLIENT_ID` / `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` | Server-only Google OIDC client credentials | Required only when admin sign-in is used. |
 | `NUXT_ADMIN_EMAILS` | Comma-separated exact normalized administrator emails | Missing or empty means no admin is authorized. |
+| `NUXT_ADMIN_SECRET_ID` | Production Secrets Manager secret ARN | When set, admin requests fetch the private session secret, Google credentials, and allowlist from the secret; values are cached for at most five minutes. |
 
 `.env.example` provides local values and development-only MinIO credentials. The frontend appends relative media keys to the public base URL; production reads go through CloudFront and local requests use MinIO's path-style bucket URL. The server uses the AWS SDK S3 client only for bounded processed-photo writes and rollback deletion. It creates a shared client at module initialization; local static keys are only enabled by the explicit local-mode flag. Production uses the AWS SDK's IAM credential provider chain.
 
@@ -126,9 +127,9 @@ The isolated Netherlands OSM vector-tile profile and source-layer contract are d
 ## Local and production data configuration
 
 - **Local:** Docker Compose runs DynamoDB Local on `http://localhost:8000` and MinIO's S3-compatible API on `http://localhost:9000`, each with persistent named storage. `npm run db:init` idempotently creates the churches, sessions, and daily-challenges tables and enables session TTL; `npm run db:seed` upserts the five local records.
-- **Production target:** Terraform defines the church and game-sessions tables, session TTL, and private media bucket. The infrastructure owner must provision `daily-challenges` with String partition key `id`, on-demand billing, no TTL or secondary index, and grant the Nitro Lambda `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Scan` scoped to that table, plus `dynamodb:TransactWriteItems` scoped to both the challenge and church tables for atomic publication checks. The configured Lambda role also does not yet include the limited S3 permissions required by admin photo uploads. Production provisioning and legally reviewed content are still required.
+- **Production target:** Terraform defines the church, game-sessions and daily-challenges tables, session TTL, and private media bucket. The challenge table has an `id` String partition key, on-demand billing, no TTL or secondary index. Lambda permissions include `GetItem`, `PutItem`, `Scan`, and `ConditionCheckItem` scoped to challenges and the catalog condition checks required for atomic publication. Production provisioning and legally reviewed content are still required.
 - **Media object keys:** store relative keys such as `media/churches/{opaque-id}/original.webp` and `media/churches/{opaque-id}/thumbnail.webp` in church records, not absolute image URLs. The opaque ID must not encode a church, location, or challenge answer. Do not put answer-identifying values in object metadata. The frontend deployment bucket and workflow are not media upload mechanisms.
-- **Uploads:** authorized admins upload photos through the same-origin API. Only processed WebP objects are written. Photo metadata removal does not delete media objects because active game sessions may still reference them. The Terraform-managed frontend deployment role has no object write/delete actions; the production Lambda role still needs the two scoped object actions described in [Development](DEVELOPMENT.md).
+- **Uploads:** authorized admins upload photos through the same-origin API. Only processed WebP objects are written. Photo metadata removal does not delete media objects because active game sessions may still reference them. The Terraform-managed frontend deployment role has no media object write/delete actions; the Lambda role has the two scoped object actions described in [Development](DEVELOPMENT.md).
 
 ## Deployment boundaries
 

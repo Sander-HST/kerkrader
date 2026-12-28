@@ -1,16 +1,16 @@
-import { DescribeTableCommand } from "@aws-sdk/client-dynamodb";
 import { dynamoDbClient } from "../../utils/dynamodb";
+import { checkDatabaseReadiness } from "../../utils/database-readiness";
 
 export default defineEventHandler(async (event) => {
-	const { dynamodbChurchesTable } = useRuntimeConfig(event);
+	const { dynamodbChurchesTable, dynamodbChallengesTable } = useRuntimeConfig(event);
 
 	try {
-		await dynamoDbClient.send(
-			new DescribeTableCommand({ TableName: dynamodbChurchesTable }),
+		await checkDatabaseReadiness(
+			(command) => dynamoDbClient.send(command),
+			[dynamodbChurchesTable, dynamodbChallengesTable],
 		);
 		return { status: "ok" };
-	} catch (error) {
-		console.error("DynamoDB health check failed", error);
+	} catch {
 		throw createError({
 			statusCode: 503,
 			statusMessage: "Database unavailable",

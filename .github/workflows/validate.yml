@@ -24,6 +24,7 @@ jobs:
             - run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
             - run: npm run check:toolchain
             - run: node --test tests/toolchain.test.mjs
+            - run: node --test tests/infra-admin-runtime.test.mjs
             - run: bash tests/verify-release.test.sh
             - run: npm ci
             - run: git diff --exit-code -- package-lock.json
@@ -44,6 +45,21 @@ jobs:
             - run: npm run build
             - run: npm run build:lambda
             - run: npm run generate:static
+              env:
+                  NUXT_APP_SECRET: kerkrader-private-build-marker-41
+            - run: node --test tests/cloudfront-pretty-urls.test.mjs tests/static-admin-deep-link.test.mjs
+            - name: Package Lambda verification archive
+              run: |
+                  mkdir -p .deploy/lambda-verification-extract
+                  (cd .output/lambda/server && zip -qr ../../../.deploy/lambda-verification.zip .)
+                  unzip -tq .deploy/lambda-verification.zip
+                  unzip -oq .deploy/lambda-verification.zip -d .deploy/lambda-verification-extract
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "22"
+            - run: node --test tests/deployment-artifacts.test.mjs tests/lambda-upload.integration.test.mjs
+              env:
+                  LAMBDA_ARTIFACT_DIR: .deploy/lambda-verification-extract
 
     terraform:
         runs-on: ubuntu-latest

@@ -4,13 +4,13 @@ Terraform in this directory defines the intended AWS deployment for Kerkrader.nl
 
 ## Architecture
 
-CloudFront serves the static Nuxt output, private church media, and public-geography map archives from separate private S3 buckets using OAC, and forwards `/api/*` requests to an API Gateway HTTP API. `/maps/tiles/*` and `/maps/manifests/*` have immutable caching; `/maps/active.json` has a short cache. The frontend deployment workflow can write/delete objects only in the site bucket; a separate OIDC map publisher can write versioned map objects and the active pointer but cannot delete objects. Church media remains unwritable by either publishing path. API Gateway invokes a single Nitro Lambda, which can access on-demand DynamoDB churches and game-sessions tables (with TTL for sessions). Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
+CloudFront serves the static Nuxt output, private church media, and public-geography map archives from separate private S3 buckets using OAC, and forwards `/api/*` requests to an API Gateway HTTP API. `/maps/tiles/*` and `/maps/manifests/*` have immutable caching; `/maps/active.json` has a short cache. The frontend deployment workflow can write/delete objects only in the site bucket; a separate OIDC map publisher can write versioned map objects and the active pointer but cannot delete objects. Church media remains unwritable by either publishing path. API Gateway invokes a single Nitro Lambda, which can access on-demand DynamoDB churches, game-sessions, and daily-challenges tables (with TTL for sessions). Route 53 provides DNS, and an ACM certificate in `us-east-1` provides TLS for CloudFront.
 
 | Files | Responsibility |
 | --- | --- |
 | [cloudfront.tf](cloudfront.tf), [s3.tf](s3.tf) | Static, media, and map origins; CDN routing/cache policies; private bucket access |
 | [api-gateway.tf](api-gateway.tf), [lambda.tf](lambda.tf) | HTTP API, Nitro function, and invocation |
-| [dynamodb.tf](dynamodb.tf) | On-demand churches and game session tables |
+| [dynamodb.tf](dynamodb.tf) | On-demand churches, game session, and daily challenge tables |
 | [route53.tf](route53.tf), [acm.tf](acm.tf) | DNS and certificate validation |
 | [iam.tf](iam.tf) | Lambda permissions, separate infrastructure-deploy and map-publisher OIDC roles |
 | [monitoring.tf](monitoring.tf), [budgets.tf](budgets.tf) | Monitoring and cost alerts |
@@ -23,7 +23,34 @@ The [development guide](../docs/DEVELOPMENT.md) documents safe formatting and ba
 
 Production deployment requires a separately bootstrapped S3 state bucket and configured GitHub/AWS resources. Budget alerts are notifications, not a spending cap. Never apply, destroy, or deploy live infrastructure without explicit authorization.
 
-Church media uploads are separate from frontend publishing. The Terraform-managed GitHub deployment role manages media-bucket configuration but is not granted S3 object write/delete actions; the Lambda role has no S3 permissions. Production upload instructions and the separately authorized uploader boundary are in the [development guide](../docs/DEVELOPMENT.md).
+The Nitro Lambda writes processed church media only below `media/churches/*` and can delete those generated keys to roll back partial uploads or failed metadata commits. It has no list, read, or bucket-configuration access. The media bucket remains private and CloudFront OAC is the read path; the GitHub deployment role can manage bucket configuration but cannot write or delete media objects. `NUXT_PUBLIC_MEDIA_BASE_URL=/` keeps media keys root-relative so `/media/churches/...` is served through the configured CloudFront media behavior rather than requiring a separately configured host.
+
+The private `daily-challenges` table stores draft and published challenge records without TTL. Point-in-time recovery (PITR) is disabled by default; set `dynamodb_challenges_point_in_time_recovery_enabled = true` to opt in to continuous recovery (with the additional AWS backup storage cost). Table deletion protection guards against deleting the table but does not restore overwritten or deleted challenge items. With PITR disabled, challenge history has no Terraform-managed point-in-time recovery; accidental item changes or deletion require an external backup/restore source or are unrecoverable. The Terraform AWS provider v6.75.0 applies PITR setting changes via DynamoDB `UpdateContinuousBackups`; the deployment policy grants that action only on the challenge-table ARN. The Lambda role has only the repository operations it uses on that table (read, scan, conditional put, and transaction condition checks). Publishing also condition-checks church catalog items, so the role has the matching `dynamodb:ConditionCheckItem` action on the churches table. These challenge permissions extend the earlier church/session-only policy to support the merged A4/A5 challenge workflows.
+
+Admin authentication uses the **pre-created** Secrets Manager secret named by `admin_secret_name` (default `kerkrader/production/admin-session`); Terraform does not create, read, or manage its value. Its `SecretString` must be a JSON object containing `NUXT_APP_SECRET` (at least 32 characters), `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET`, and `NUXT_ADMIN_EMAILS` (an empty string disables all admin access). Terraform reads metadata only to set `NUXT_ADMIN_SECRET_ID` to the exact secret ARN. Lambda has `secretsmanager:GetSecretValue` only on that ARN; neither secret values nor admin allowlists are Terraform inputs, environment values, plans, or state. `NUXT_APP_URL` is set separately to the configured site origin. The application caches the secret for five minutes and does not use expired cache after a refresh failure; rotating the session secret invalidates existing sessions.
+
+The API Gateway integration timeout is 29 seconds. Lambda defaults to a matching 29-second timeout and 512 MB to accommodate the bounded in-memory image upload processing; both remain configurable. The CloudFront API behavior stays uncached and forwards cookies, query strings, `Origin`, `X-CSRF-Token`, and `X-Photo-Metadata`. Request bodies and upload metadata are not logged.
+
+The Lambda execution role has a Terraform-managed permissions boundary equal to its least-privilege runtime policy and the boundary cannot be destroyed by Terraform. Its policy uses calculated exact ARNs from the configured region, account, and resource names; boundary setup does not require the challenge table to exist first. The GitHub OIDC deployment role can read (but cannot create, delete, or change) the Lambda execution role, its policy, or the boundary; it also cannot mutate its own IAM role or policy. IAM trust/policy/boundary changes therefore require a human-bootstrap identity with IAM authority.
+
+For an authorized bootstrap of these IAM changes, first confirm the pre-created secret exists and use the repository's normal initialized backend/state. A human with IAM authority can create a **targeted** plan for only the Lambda role, runtime policy/boundary, and deployment-role policy, inspect it, and apply it:
+
+```sh
+terraform -chdir=infra plan \
+  -target=aws_iam_policy.lambda_runtime_boundary \
+  -target=aws_iam_role.lambda \
+  -target=aws_iam_role_policy.lambda_runtime \
+  -target=aws_iam_role_policy.github_deploy \
+  -out=iam-bootstrap.tfplan
+terraform -chdir=infra show iam-bootstrap.tfplan
+terraform -chdir=infra apply iam-bootstrap.tfplan
+```
+
+Review the shown plan and stop if it includes any resource changes beyond those four IAM resources; the calculated ARNs avoid pulling DynamoDB table creation into this bootstrap. Do not use the GitHub OIDC role for this apply. After the IAM state is current, the normal protected workflow can apply a full plan with no IAM deltas. Future changes to these IAM resources require the same human-bootstrap process.
+
+The focused policy tests statically check the configured statements and resource boundaries; they do not simulate effective permissions against the target AWS account, organization SCPs, or resource policies. Before production bootstrap, an AWS operator separately authorized to use IAM policy simulation must verify the resulting deployment and Lambda role permissions in that account. No IAM simulation or live AWS operation is performed by local Terraform validation.
+
+Lambda code/configuration deployment remains available to the protected GitHub deployment role and passes only the named Lambda execution role. This is a trusted code-publishing capability: deployed code runs with the runtime permissions, including reading the configured admin secret. The permissions boundary prevents role-policy escalation but cannot prevent authorized (or compromised) code deployment from using the Lambda's intended permissions; do not treat lack of direct Secrets Manager access on the GitHub role as eliminating that indirect trust.
 
 Map archive publication is separate from application deployment and uses the manual [map publishing workflow](../.github/workflows/publish-maps.yml). Its generation-only job has no AWS permissions; publishing requires the protected `map-publishing` environment and a dedicated OIDC role. The map bucket has no public S3 access, is read through CloudFront OAC, and is not a target of the frontend `aws s3 sync --delete`. See [Cartography](../docs/CARTOGRAPHY.md) for generation, publication, cost, retention, and rollback operations.
 

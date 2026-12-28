@@ -52,3 +52,8 @@ output "sessions_table_name" {
   description = "Authoritative game session table with DynamoDB TTL."
   value       = aws_dynamodb_table.sessions.name
 }
+
+output "challenges_table_name" {
+  description = "Private daily challenge table containing draft and published history."
+  value       = aws_dynamodb_table.challenges.name
+}
