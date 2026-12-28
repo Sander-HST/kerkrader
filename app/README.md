@@ -20,7 +20,7 @@ The typed [`GameProvider`](game/models.ts) exposes challenge, session, guess, re
 
 The server uses the published five-round snapshot for the Amsterdam date, generating and freezing one if missing, persists authoritative progress, and calculates distance and score. Only an unsubmitted marker is stored in LocalStorage.
 
-The map uses Leaflet inside `<ClientOnly>` for Nuxt compatibility. Esri World Imagery is the default tile source; the tile URL and attribution can be configured at build time as described in [Development](../docs/DEVELOPMENT.md).
+The game map uses a lazily loaded MapLibre/PMTiles renderer inside `<ClientOnly>`. Local development uses the range-enabled archive URL in `.env.example`; production reads the active map manifest. The admin church editor retains its separate Leaflet location picker.
 
 ## Current limitations
 

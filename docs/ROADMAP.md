@@ -13,7 +13,7 @@ This is a status snapshot, not a second task backlog. Update milestone status wh
 ## 2. Playable frontend MVP
 
 - **Objective:** let a player complete a daily multi-round church-location challenge.
-- **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; satellite map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
+- **Deliverables:** Dutch landing, guessing and result pages; church clue/image presentation; historical map guesses; reveal, distance scoring, progress restore, and spoiler-free sharing.
 - **Acceptance criteria:** player can complete all challenge rounds, revisit progress during the daily challenge, see correct answer and per-round result only after guessing, and share a result without church answers.
 - **Dependencies:** application foundation and a defined provider contract.
 - **Status:** local API-backed flow is implemented. Its five-record dataset repeats and imagery is placeholder art.
