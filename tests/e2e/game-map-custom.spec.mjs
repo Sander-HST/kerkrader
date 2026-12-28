@@ -5,6 +5,10 @@ test("custom game map plays all rounds over range requests without remounting", 
 	const archive = makeRepresentativePmtiles();
 	const ranges = [];
 	const fulfilledStatuses = [];
+	let submissions = 0;
+	page.on("request", (request) => {
+		if (request.method() === "POST" && new URL(request.url()).pathname === "/api/game/guess") submissions++;
+	});
 	await page.route("http://127.0.0.1:8088/netherlands.pmtiles", async (route) => {
 		const request = route.request();
 		const range = request.headers().range;
@@ -80,10 +84,25 @@ test("custom game map plays all rounds over range requests without remounting", 
 	const clickA = { x: 240, y: 170 };
 	const clickB = { x: 330, y: 230 };
 	const doubleClickPosition = { x: 420, y: 260 };
+	const canvasContainer = map.locator(".maplibregl-canvas-container");
+	const viewportTransform = await canvasContainer.evaluate((element) => getComputedStyle(element).transform);
 	await canvas.click({ position: clickA });
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
-	const guessPin = map.locator(".game-map__custom-pin");
+	expect(await canvasContainer.evaluate((element) => getComputedStyle(element).transform)).toBe(viewportTransform);
+	const guessPin = map.locator(".game-map__custom-pin:has(.game-map__guess-pin)");
 	await expect(guessPin).toHaveCount(1);
+	const firstPin = await guessPin.boundingBox();
+	if (!firstPin) throw new Error("Guess pin is not visible after a single click");
+	const anchoredX = firstPin.x + firstPin.width / 2;
+	const anchoredY = firstPin.y + firstPin.height;
+	const zoomBeforeWheel = Number(await mapContainer.getAttribute("data-zoom"));
+	await page.mouse.move(anchoredX, anchoredY);
+	await page.mouse.wheel(0, -120);
+	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforeWheel);
+	const pinAfterWheel = await guessPin.boundingBox();
+	if (!pinAfterWheel) throw new Error("Guess pin disappeared during cursor-anchored zoom");
+	expect(Math.abs(pinAfterWheel.x + pinAfterWheel.width / 2 - anchoredX)).toBeLessThan(3);
+	expect(Math.abs(pinAfterWheel.y + pinAfterWheel.height - anchoredY)).toBeLessThan(3);
 	await page.waitForTimeout(600);
 	await canvas.click({ position: clickB });
 	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
@@ -92,7 +111,18 @@ test("custom game map plays all rounds over range requests without remounting", 
 	expect(Math.abs(intermediatePin.x + intermediatePin.width / 2 - (bounds.x + clickB.x))).toBeLessThan(3);
 	expect(Math.abs(intermediatePin.y + intermediatePin.height - (bounds.y + clickB.y))).toBeLessThan(3);
 	const zoomBeforeDoubleClick = Number(await mapContainer.getAttribute("data-zoom"));
-	await canvas.dblclick({ position: doubleClickPosition });
+	const doubleClickX = bounds.x + doubleClickPosition.x;
+	const doubleClickY = bounds.y + doubleClickPosition.y;
+	await page.mouse.move(doubleClickX, doubleClickY);
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	const intermediateDoubleClickPin = await guessPin.boundingBox();
+	if (!intermediateDoubleClickPin) throw new Error("Guess pin is not visible after the first double-click tap");
+	expect(Math.abs(intermediateDoubleClickPin.x + intermediateDoubleClickPin.width / 2 - doubleClickX)).toBeLessThan(3);
+	expect(Math.abs(intermediateDoubleClickPin.y + intermediateDoubleClickPin.height - doubleClickY)).toBeLessThan(3);
+	await page.mouse.down({ clickCount: 2 });
+	await page.mouse.up({ clickCount: 2 });
 	await expect.poll(async () => Number(await mapContainer.getAttribute("data-zoom"))).toBeGreaterThan(zoomBeforeDoubleClick);
 	const finalPin = await guessPin.boundingBox();
 	if (!finalPin) throw new Error("Guess pin disappeared after double-click zoom");
@@ -113,6 +143,26 @@ test("custom game map plays all rounds over range requests without remounting", 
 		)).toBe(true);
 		await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
 		await expect(map.locator(".game-map__custom-distance")).toBeVisible();
+		expect(submissions).toBe(round);
+		if (round === 1) {
+			await page.waitForTimeout(900);
+			const pinBeforePan = await guessPin.boundingBox();
+			const revealMapBounds = await map.boundingBox();
+			if (!pinBeforePan || !revealMapBounds) throw new Error("Reveal map markers are not visible");
+			const panX = revealMapBounds.x + revealMapBounds.width / 2;
+			const panY = revealMapBounds.y + revealMapBounds.height / 2;
+			await page.mouse.move(panX, panY);
+			await page.mouse.down();
+			await page.mouse.move(panX + 55, panY + 25, { steps: 4 });
+			await page.mouse.up();
+			await expect.poll(async () => {
+				const pinAfterPan = await guessPin.boundingBox();
+				return pinAfterPan ? Math.abs(pinAfterPan.x - pinBeforePan.x) : 0;
+			}).toBeGreaterThan(20);
+			await canvas.dblclick({ position: { x: 300, y: 200 } });
+			await expect(guessPin).toHaveCount(1);
+			expect(submissions).toBe(1);
+		}
 		if (round < 5) {
 			await page.getByRole("button", { name: "Volgende kerk" }).click();
 			await expect(page.getByRole("heading", { name: "Waar staat deze kerk?" })).toBeVisible();
