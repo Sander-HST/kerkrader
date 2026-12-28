@@ -1,0 +1,128 @@
+import { test, expect } from "@playwright/test";
+import { makeRepresentativePmtiles } from "../helpers/representative-pmtiles.mjs";
+
+test("custom game map plays all rounds over range requests without remounting", async ({ page }) => {
+	const archive = makeRepresentativePmtiles();
+	const ranges = [];
+	const fulfilledStatuses = [];
+	await page.route("http://127.0.0.1:8088/netherlands.pmtiles", async (route) => {
+		const request = route.request();
+		const range = request.headers().range;
+		if (!range) {
+			fulfilledStatuses.push(200);
+			await route.fulfill({
+				status: 200,
+				contentType: "application/vnd.pmtiles",
+				headers: { "access-control-allow-origin": "*" },
+				body: archive,
+			});
+			return;
+		}
+		const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+		if (!match) {
+			fulfilledStatuses.push(416);
+			await route.fulfill({ status: 416, headers: { "access-control-allow-origin": "*" } });
+			return;
+		}
+		const start = Number(match[1]);
+		const end = Math.min(Number(match[2]), archive.length - 1);
+		ranges.push(range);
+		fulfilledStatuses.push(206);
+		await route.fulfill({
+			status: 206,
+			contentType: "application/vnd.pmtiles",
+			headers: {
+				"accept-ranges": "bytes",
+				"content-range": `bytes ${start}-${end}/${archive.length}`,
+				"access-control-allow-origin": "*",
+				"access-control-expose-headers": "Accept-Ranges, Content-Range, Content-Length",
+			},
+			body: archive.subarray(start, end + 1),
+		});
+	});
+
+	await page.goto("/raad");
+	const map = page.locator(".game-map .maplibregl-map");
+	await expect(map).toBeVisible();
+	await expect(map.locator(".maplibregl-canvas")).toBeVisible();
+	await expect(map.locator(".maplibregl-ctrl-attrib")).toContainText("OpenStreetMap");
+	expect(ranges.length).toBeGreaterThan(0);
+	expect(fulfilledStatuses.every((status) => status === 206)).toBe(true);
+	const initialRangeCount = ranges.length;
+	await page.getByLabel("Gemeentegrenzen").check();
+	await page.getByLabel("Kerken benadrukken").check();
+	await expect(page.getByLabel("Gemeentegrenzen")).toBeChecked();
+	await expect(page.getByLabel("Kerken benadrukken")).toBeChecked();
+	expect(ranges).toHaveLength(initialRangeCount);
+	await expect(map.locator(".maplibregl-canvas")).toHaveCount(1);
+
+	const mapCanvas = await map.locator(".maplibregl-canvas").evaluateHandle((element) => element);
+	const canvas = map.locator(".maplibregl-canvas");
+	const bounds = await canvas.boundingBox();
+	if (!bounds) throw new Error("Map canvas has no visible bounds");
+	const startX = bounds.x + bounds.width / 2;
+	const startY = bounds.y + bounds.height / 2;
+	await page.mouse.move(startX, startY);
+	await page.mouse.down();
+	await page.mouse.move(startX + 80, startY + 45, { steps: 6 });
+	await page.mouse.up();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await page.mouse.move(startX, startY);
+	await page.mouse.wheel(0, -180);
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await canvas.dblclick({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+
+	for (let round = 1; round <= 5; round++) {
+		await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
+		const submit = page.getByRole("button", { name: "Bevestig je gok" });
+		await expect(submit).toBeDisabled();
+		await map.click({ position: { x: 180 + round * 4, y: 170 + round * 3 } });
+		await expect(submit).toBeEnabled();
+		await expect(map.locator(".game-map__guess-pin")).toHaveCount(1);
+		await submit.click();
+		await expect(page.getByText("Je zocht naar")).toBeVisible();
+		expect(await mapCanvas.evaluate((element) =>
+			element.isConnected && element === document.querySelector(".game-map .maplibregl-canvas"),
+		)).toBe(true);
+		await expect(map.locator(".game-map__answer-pin")).toHaveCount(1);
+		await expect(map.locator(".game-map__custom-distance")).toBeVisible();
+		if (round < 5) {
+			await page.getByRole("button", { name: "Volgende kerk" }).click();
+			await expect(page.getByRole("heading", { name: "Waar staat deze kerk?" })).toBeVisible();
+			expect(await mapCanvas.evaluate((element) =>
+				element.isConnected && element === document.querySelector(".game-map .maplibregl-canvas"),
+			)).toBe(true);
+			await expect(map.locator(".game-map__custom-pin")).toHaveCount(0);
+		}
+	}
+	await page.getByRole("button", { name: "Bekijk je resultaat" }).click();
+	await expect(page).toHaveURL(/\/resultaat$/);
+	await expect(page.locator(".result-row")).toHaveCount(5);
+});
+
+test("archive errors show retry while coordinate entry remains usable", async ({ page }) => {
+	await page.route("http://127.0.0.1:8088/netherlands.pmtiles", (route) =>
+		route.fulfill({
+			status: 503,
+			contentType: "text/plain",
+			headers: { "access-control-allow-origin": "*" },
+			body: "Archive unavailable",
+		}),
+	);
+	await page.goto("/raad");
+	await expect(page.getByRole("alert")).toContainText("De historische kaart of de kaarttegels konden niet worden geladen", { timeout: 30_000 });
+	const retry = page.getByRole("button", { name: "Kaart opnieuw proberen" });
+	await expect(retry).toBeVisible();
+	await retry.click();
+	await expect(page.getByRole("alert")).toContainText("De historische kaart of de kaarttegels konden niet worden geladen");
+
+	await page.getByText("Marker plaatsen met coördinaten").click();
+	await page.getByLabel("Breedtegraad").fill("52");
+	await page.getByLabel("Lengtegraad").fill("5");
+	await page.getByRole("button", { name: "Plaats marker" }).click();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeEnabled();
+	expect(JSON.parse(await page.evaluate(() =>
+		localStorage.getItem("kerkrader.daily-draft.v2"),
+	)).coordinates).toEqual({ lat: 52, lng: 5 });
+});

@@ -23,6 +23,7 @@ try {
 	run(resolve("scripts", "init-dynamodb.mjs"));
 	run(resolve("scripts", "seed-dynamodb.mjs"));
 	run(resolve("node_modules", "@playwright", "test", "cli.js"), "test");
+	run(resolve("node_modules", "@playwright", "test", "cli.js"), "test", "--config=playwright.cartography.config.mjs");
 } catch (error) {
 	failure = error;
 }
