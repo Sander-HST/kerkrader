@@ -27,7 +27,7 @@ The local seed data is not bundled into the browser; answers and scores come fro
 
 ## Run locally
 
-Requires Node.js 22.24.0 and npm 10.9.9, pinned in `package.json`; see [Development](docs/DEVELOPMENT.md) for toolchain setup:
+Requires Node.js 26.14.0 and npm 12.2.3, pinned in `package.json`; see [Development](docs/DEVELOPMENT.md) for toolchain setup:
 
 ```powershell
 npm ci

@@ -57,6 +57,22 @@ test("custom game map plays all rounds over range requests without remounting", 
 	await expect(map.locator(".maplibregl-canvas")).toHaveCount(1);
 
 	const mapCanvas = await map.locator(".maplibregl-canvas").evaluateHandle((element) => element);
+	const canvas = map.locator(".maplibregl-canvas");
+	const bounds = await canvas.boundingBox();
+	if (!bounds) throw new Error("Map canvas has no visible bounds");
+	const startX = bounds.x + bounds.width / 2;
+	const startY = bounds.y + bounds.height / 2;
+	await page.mouse.move(startX, startY);
+	await page.mouse.down();
+	await page.mouse.move(startX + 80, startY + 45, { steps: 6 });
+	await page.mouse.up();
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await page.mouse.move(startX, startY);
+	await page.mouse.wheel(0, -180);
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+	await canvas.dblclick({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
+	await expect(page.getByRole("button", { name: "Bevestig je gok" })).toBeDisabled();
+
 	for (let round = 1; round <= 5; round++) {
 		await expect(page.locator(".game-heading__round")).toHaveText(`Kerk ${round} van 5`, { useInnerText: true });
 		const submit = page.getByRole("button", { name: "Bevestig je gok" });

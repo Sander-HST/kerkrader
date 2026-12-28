@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22.24.0 and npm 10.9.9, pinned in `package.json` under `engines`. Use a Node version manager to select Node 22.24.0 and ensure its bundled npm 10.9.9 is first on `PATH`.
+- Node.js 26.14.0 and npm 12.2.3, pinned in `package.json` under `engines`. Use a Node version manager to select Node 26.14.0 and ensure npm 12.2.3 is first on `PATH`.
 - Docker with the Compose plugin for DynamoDB Local and its integration test.
 - Terraform 1.17.x only when validating infrastructure locally; CI uses 1.17.3.
 
@@ -18,7 +18,7 @@ npm ci
 git diff --exit-code -- package-lock.json
 ```
 
-The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Node 22.24.0 includes npm 10.9.9; if another npm takes precedence, correct `PATH` or install the pinned npm version.
+The check prints the selected versions and fails with guidance on a mismatch. It also runs during normal npm installs; do not bypass it with `--ignore-scripts`. CI checks the toolchain before `npm ci` and verifies that the lockfile did not change on Linux and Windows. Copilot setup selects the Node version from `package.json` and checks npm; if setup fails, agents must fix their environment before dependency work. Ensure Node 26.14.0 and npm 12.2.3 are both selected; if another npm takes precedence, correct `PATH` or install the pinned npm version.
 
 ## Dependency updates and branch reconciliation
 

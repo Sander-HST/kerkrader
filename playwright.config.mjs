@@ -19,5 +19,10 @@ export default defineConfig({
 		url: "http://127.0.0.1:4179/api/daily",
 		timeout: 120_000,
 		reuseExistingServer: false,
+		env: {
+			NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL: "",
+			NUXT_PUBLIC_CARTOGRAPHY_MANIFEST_URL: "",
+			NUXT_PUBLIC_CARTOGRAPHY_GLYPHS_URL: "",
+		},
 	},
 });

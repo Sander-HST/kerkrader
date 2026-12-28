@@ -377,7 +377,9 @@ async function initializeCustomMap(): Promise<void> {
 
 onMounted(() => {
 	if (!mapCanvas.value) return;
-	void initializeCustomMap();
+	void nextTick(() => {
+		if (customCanvas.value) void initializeCustomMap();
+	});
 	mapCanvas.value.addEventListener("pointerdown", handlePointerDown, true);
 	mapCanvas.value.addEventListener("pointermove", handlePointerMove, true);
 	mapCanvas.value.addEventListener("pointerup", handlePointerEnd, true);
