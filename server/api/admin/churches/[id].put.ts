@@ -12,6 +12,6 @@ export default defineEventHandler(async (event) => {
 	if (!existing) throw createError({ statusCode: 404, statusMessage: "Church not found." });
 	const input = parseChurchInput(await readBody(event), existing);
 	const church = buildManagedChurch(input, existing);
-	await updateChurch(church, input.version!, event);
-	return toChurchAdminView(church);
+	const duplicateResult = await updateChurch(church, input.version!, event);
+	return toChurchAdminView(church, duplicateResult.flags, duplicateResult.status);
 });

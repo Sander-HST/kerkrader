@@ -1,8 +1,25 @@
 import { GetCommand, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { createError } from "h3";
 import type { H3Event } from "h3";
-import type { ChurchMediaObjectKey, Coordinates } from "../../app/game/models";
+import type { ChurchMediaObjectKey, ChurchResearchMetadata, Coordinates } from "../../app/game/models";
 import { dynamoDbDocumentClient } from "../utils/dynamodb";
+import { findChurchDuplicateFlags } from "../utils/church-management";
+
+export type ChurchDuplicateKind =
+	"exact-osm" | "exact-wikidata" | "exact-rijksmonument" | "nearby" | "name";
+
+export type ChurchDuplicateFlag = {
+	kind: ChurchDuplicateKind;
+	churchIds: string[];
+	normalizedId?: string;
+};
+
+export type ChurchDuplicateScanStatus = "available" | "unavailable";
+
+export type ChurchDuplicateResult = {
+	flags: ChurchDuplicateFlag[];
+	status: ChurchDuplicateScanStatus;
+};
 
 export type ChurchMedia = {
 	originalKey: `media/churches/${string}/original.webp`;
@@ -46,6 +63,7 @@ export type ChurchManagementRecord = {
 	primaryPhotoId: string | null;
 	version: number;
 	legacy?: boolean;
+	research?: ChurchResearchMetadata;
 };
 
 export type ManagedChurch = Church & {
@@ -83,6 +101,7 @@ export async function getChurchById(id: string, event: H3Event) {
 	return result.Item as Church | undefined;
 }
 
+
 export async function saveChurch(church: Church, event: H3Event) {
 	const { dynamodbChurchesTable } = useRuntimeConfig(event);
 	await dynamoDbDocumentClient.send(
@@ -109,7 +128,7 @@ export async function listChurches(event: H3Event): Promise<Church[]> {
 	return churches;
 }
 
-export async function createChurch(church: ManagedChurch, event: H3Event): Promise<void> {
+export async function createChurch(church: ManagedChurch, event: H3Event): Promise<ChurchDuplicateResult> {
 	const { dynamodbChurchesTable } = useRuntimeConfig(event);
 	try {
 		await dynamoDbDocumentClient.send(new PutCommand({
@@ -123,9 +142,15 @@ export async function createChurch(church: ManagedChurch, event: H3Event): Promi
 		}
 		throw error;
 	}
+	try {
+		const candidates = await listChurches(event);
+		return { flags: findChurchDuplicateFlags(church, candidates), status: "available" };
+	} catch {
+		return { flags: [], status: "unavailable" };
+	}
 }
 
-export async function updateChurch(church: ManagedChurch, expectedVersion: number, event: H3Event): Promise<void> {
+export async function updateChurch(church: ManagedChurch, expectedVersion: number, event: H3Event): Promise<ChurchDuplicateResult> {
 	const { dynamodbChurchesTable } = useRuntimeConfig(event);
 	try {
 		await dynamoDbDocumentClient.send(new PutCommand({
@@ -140,5 +165,11 @@ export async function updateChurch(church: ManagedChurch, expectedVersion: numbe
 			throw createError({ statusCode: 409, statusMessage: "Church changed; refresh and try again." });
 		}
 		throw error;
+	}
+	try {
+		const candidates = await listChurches(event);
+		return { flags: findChurchDuplicateFlags(church, candidates), status: "available" };
+	} catch {
+		return { flags: [], status: "unavailable" };
 	}
 }

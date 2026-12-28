@@ -52,6 +52,7 @@ export default defineEventHandler(async (event) => {
 			primaryPhotoId: null,
 			version: view.version,
 			legacy: true,
+			research: view.research,
 		}),
 		photos,
 		primaryPhotoId,
@@ -66,6 +67,6 @@ export default defineEventHandler(async (event) => {
 		...(primary ? { mediaKey: primary.thumbnailKey } : {}),
 		management: nextManagement,
 	};
-	await updateChurch(nextChurch, view.version, event);
-	return toChurchAdminView(nextChurch);
+	const duplicateResult = await updateChurch(nextChurch, view.version, event);
+	return toChurchAdminView(nextChurch, duplicateResult.flags, duplicateResult.status);
 });

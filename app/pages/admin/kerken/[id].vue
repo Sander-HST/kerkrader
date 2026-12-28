@@ -89,6 +89,111 @@
 				</div>
 			</fieldset>
 
+			<section class="research-placeholder" aria-labelledby="research-heading">
+				<h2 id="research-heading">Onderzoeksmetadata</h2>
+				<p>Deze gegevens zijn alleen voor beheerders. Laat ontbrekende of onzekere gegevens als <strong>niet geverifieerd</strong> staan.</p>
+				<p>Bij een wijziging van een identificatie worden de verificaties gewist; controleer de behouden bronverwijzingen opnieuw.</p>
+				<div v-if="form.duplicateFlags.length" class="duplicate-warnings" role="alert">
+					<strong>Controleer mogelijke duplicaten; niets wordt automatisch samengevoegd.</strong>
+					<ul>
+						<li v-for="(flag, index) in form.duplicateFlags" :key="`${flag.kind}-${index}`">
+							{{ duplicateLabel(flag) }}: {{ flag.churchIds.join(", ") }}
+						</li>
+					</ul>
+				</div>
+				<p v-if="form.duplicateScanStatus === 'unavailable'" class="duplicate-warnings" role="alert">
+					<strong>Controle op duplicaten kon niet worden uitgevoerd.</strong>
+					Vernieuw later en controleer de lijst handmatig; er is niets samengevoegd.
+				</p>
+				<div class="research-grid">
+					<label>
+						Algemene verificatiestatus
+						<select v-model="form.research.verificationStatus">
+							<option value="unverified">Niet geverifieerd</option>
+							<option value="verified">Geverifieerd</option>
+							<option value="conflicting">Strijdige gegevens</option>
+						</select>
+					</label>
+					<label>
+						Laatste ophalen (ISO 8601, optioneel)
+						<input v-model="form.research.retrievedAt" placeholder="2026-12-28T06:33:45.000Z">
+					</label>
+					<label>
+						Laatste verificatie (ISO 8601, optioneel)
+						<input v-model="form.research.verifiedAt" placeholder="2026-12-28T06:33:45.000Z">
+					</label>
+					<label>
+						OSM elementtype
+						<select :value="osmType" @change="setOsmType">
+							<option value="">Niet ingesteld</option>
+							<option value="node">node</option>
+							<option value="way">way</option>
+							<option value="relation">relation</option>
+						</select>
+					</label>
+					<label>
+						Genormaliseerd OSM element-ID
+						<input :value="form.research.osm?.value.elementId || ''" type="text" maxlength="20" pattern="[1-9][0-9]*" placeholder="123456" @input="setOsmId">
+					</label>
+					<label>
+						OSM verificatiestatus
+						<select :value="form.research.osm?.verificationStatus || 'unverified'" @change="setOsmStatus">
+							<option value="unverified">Niet geverifieerd</option>
+							<option value="verified">Geverifieerd</option>
+							<option value="conflicting">Strijdige gegevens</option>
+						</select>
+					</label>
+					<label>
+						Wikidata QID
+						<input :value="form.research.wikidataQid?.value || ''" maxlength="32" pattern="Q[1-9][0-9]*" placeholder="Q123456" @input="setWikidata">
+					</label>
+					<label>
+						Wikidata verificatiestatus
+						<select :value="form.research.wikidataQid?.verificationStatus || 'unverified'" @change="setWikidataStatus">
+							<option value="unverified">Niet geverifieerd</option>
+							<option value="verified">Geverifieerd</option>
+							<option value="conflicting">Strijdige gegevens</option>
+						</select>
+					</label>
+					<label>
+						Rijksmonument-ID
+						<input :value="form.research.rijksmonumentId?.value || ''" maxlength="20" pattern="[1-9][0-9]*" placeholder="12345" @input="setRijksmonument">
+					</label>
+					<label>
+						Rijksmonument verificatiestatus
+						<select :value="form.research.rijksmonumentId?.verificationStatus || 'unverified'" @change="setRijksmonumentStatus">
+							<option value="unverified">Niet geverifieerd</option>
+							<option value="verified">Geverifieerd</option>
+							<option value="conflicting">Strijdige gegevens</option>
+						</select>
+					</label>
+				</div>
+
+				<h3>Bronnen en licenties</h3>
+				<p v-if="sourceError" class="editor-error" role="alert">{{ sourceError }}</p>
+				<div v-if="!form.research.sources.length" class="research-source-empty">Geen bronnen geregistreerd.</div>
+				<div v-for="(source, index) in form.research.sources" :key="source.id" class="research-source">
+					<label>Bron-ID<input :value="source.id" maxlength="128" required @change="changeResearchSourceId(index, $event)"></label>
+					<label>Type
+						<select v-model="source.kind">
+							<option value="osm">OpenStreetMap</option>
+							<option value="wikidata">Wikidata</option>
+							<option value="rijksmonument">Rijksmonument</option>
+							<option value="other">Andere bron</option>
+						</select>
+					</label>
+					<label>URL<input v-model="source.url" type="url" maxlength="2048" required></label>
+					<label>Titel<input v-model="source.title" maxlength="200"></label>
+					<label>Naamsvermelding<input v-model="source.attribution" maxlength="300"></label>
+					<label>Licentie<input v-model="source.license" maxlength="300"></label>
+					<label>Opgehaald op<input v-model="source.retrievedAt" required></label>
+					<button class="button button--secondary" type="button" @click="removeResearchSource(index)">Bron verwijderen</button>
+				</div>
+				<button class="button button--secondary" type="button" :disabled="form.research.sources.length >= 20" @click="addResearchSource">
+					Bron toevoegen
+				</button>
+			</section>
+
 			<section class="photo-placeholder" aria-labelledby="photo-heading">
 				<h2 id="photo-heading">Foto's</h2>
 				<p>Upload alleen foto's die je mag gebruiken. Verwijderde media blijven bewaard voor bestaande spelrondes.</p>
@@ -177,6 +282,17 @@
 
 <script setup lang="ts">
 import { prepareChurchPhoto } from "~/utils/prepare-church-photo";
+import {
+	removeResearchSource as removeSource,
+	renameResearchSource,
+	sourceReferenceCount,
+	updateResearchIdentifier,
+} from "~/utils/church-research-editor";
+import type {
+	ChurchResearchMetadata,
+	OsmElementType,
+	ResearchVerificationStatus,
+} from "~/game/models";
 
 type ChurchStatus = "draft" | "available" | "archived";
 
@@ -197,6 +313,15 @@ interface ChurchForm {
 	mediaKey: string;
 	photos: ChurchPhoto[];
 	primaryPhotoId: string | null;
+	research: ChurchResearchMetadata;
+	duplicateFlags: ChurchDuplicateFlag[];
+	duplicateScanStatus: "available" | "unavailable";
+}
+
+interface ChurchDuplicateFlag {
+	kind: "exact-osm" | "exact-wikidata" | "exact-rijksmonument" | "nearby" | "name";
+	churchIds: string[];
+	normalizedId?: string;
 }
 
 interface ChurchPhoto {
@@ -234,6 +359,8 @@ const saving = ref(false);
 const uploading = ref(false);
 const photoSaving = ref(false);
 const error = ref("");
+const sourceError = ref("");
+const osmType = ref<OsmElementType | "">("");
 const tagsInput = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
 const selectedPreviews = ref<PhotoPreview[]>([]);
@@ -257,6 +384,17 @@ const form = reactive<ChurchForm>({
 	mediaKey: "",
 	photos: [],
 	primaryPhotoId: null,
+	research: {
+		verificationStatus: "unverified",
+		osm: null,
+		wikidataQid: null,
+		rijksmonumentId: null,
+		sources: [],
+		retrievedAt: null,
+		verifiedAt: null,
+	},
+	duplicateFlags: [],
+	duplicateScanStatus: "available",
 });
 
 definePageMeta({ layout: "admin" });
@@ -300,7 +438,22 @@ onMounted(async () => {
 	}
 	try {
 		const church = await $fetch<ChurchForm>(`/api/admin/churches/${route.params.id}`, { cache: "no-store" });
-		Object.assign(form, church, { coordinates: { ...church.coordinates } });
+		Object.assign(form, {
+			...church,
+			research: church.research ?? {
+				verificationStatus: "unverified",
+				osm: null,
+				wikidataQid: null,
+				rijksmonumentId: null,
+				sources: [],
+				retrievedAt: null,
+				verifiedAt: null,
+			},
+			duplicateFlags: church.duplicateFlags ?? [],
+			duplicateScanStatus: church.duplicateScanStatus ?? "available",
+			coordinates: { ...church.coordinates },
+		});
+		osmType.value = form.research.osm?.value.elementType ?? "";
 		tagsInput.value = church.tags.join(", ");
 	} catch (cause) {
 		error.value = apiError(cause);
@@ -313,8 +466,110 @@ onBeforeUnmount(() => {
 	for (const preview of selectedPreviews.value) URL.revokeObjectURL(preview.url);
 });
 
+function duplicateLabel(flag: ChurchDuplicateFlag): string {
+	return {
+		"exact-osm": `Exacte OSM-identiteit ${flag.normalizedId || ""}`,
+		"exact-wikidata": `Exacte Wikidata-identiteit ${flag.normalizedId || ""}`,
+		"exact-rijksmonument": `Exact Rijksmonument-ID ${flag.normalizedId || ""}`,
+		nearby: "Nabije coördinaten (binnen 250 m)",
+		name: "Zelfde genormaliseerde naam",
+	}[flag.kind];
+}
+
+function setOsmType(event: Event) {
+	const type = (event.target as HTMLSelectElement).value as OsmElementType | "";
+	osmType.value = type;
+	if (!type) {
+		if (form.research.osm) {
+			updateResearchIdentifier(form.research, "osm", {
+				...form.research.osm.value,
+				elementId: "",
+			});
+		}
+		return;
+	}
+	if (form.research.osm) {
+		updateResearchIdentifier(form.research, "osm", {
+			elementType: type,
+			elementId: form.research.osm.value.elementId,
+		});
+	}
+}
+
+function setOsmId(event: Event) {
+	const id = (event.target as HTMLInputElement).value.trim();
+	if (!id && !form.research.osm) return;
+	const type = osmType.value || "node";
+	osmType.value = type;
+	updateResearchIdentifier(form.research, "osm", { elementType: type, elementId: id });
+}
+
+function setOsmStatus(event: Event) {
+	if (!form.research.osm) return;
+	form.research.osm.verificationStatus = (event.target as HTMLSelectElement).value as ResearchVerificationStatus;
+}
+
+function setWikidata(event: Event) {
+	const qid = (event.target as HTMLInputElement).value.trim();
+	if (qid || form.research.wikidataQid) updateResearchIdentifier(form.research, "wikidataQid", qid);
+}
+
+function setRijksmonument(event: Event) {
+	const id = (event.target as HTMLInputElement).value.trim();
+	if (id || form.research.rijksmonumentId) updateResearchIdentifier(form.research, "rijksmonumentId", id);
+}
+
+function setWikidataStatus(event: Event) {
+	if (!form.research.wikidataQid) return;
+	form.research.wikidataQid.verificationStatus = (event.target as HTMLSelectElement).value as ResearchVerificationStatus;
+}
+
+function setRijksmonumentStatus(event: Event) {
+	if (!form.research.rijksmonumentId) return;
+	form.research.rijksmonumentId.verificationStatus = (event.target as HTMLSelectElement).value as ResearchVerificationStatus;
+}
+
+function addResearchSource() {
+	const now = new Date().toISOString();
+	form.research.sources.push({
+		id: crypto.randomUUID(),
+		kind: "other",
+		url: "",
+		title: null,
+		attribution: null,
+		license: null,
+		retrievedAt: now,
+	});
+}
+
+function changeResearchSourceId(index: number, event: Event) {
+	const input = event.target as HTMLInputElement;
+	if (!renameResearchSource(form.research, index, input.value)) {
+		sourceError.value = "Bron-ID moet uniek en niet leeg zijn. De eerdere ID is behouden.";
+		input.value = form.research.sources[index]?.id ?? "";
+		return;
+	}
+	sourceError.value = "";
+	input.value = form.research.sources[index]?.id ?? "";
+}
+
+function removeResearchSource(index: number) {
+	const source = form.research.sources[index];
+	if (!source) return;
+	const references = sourceReferenceCount(form.research, source.id);
+	if (references && !window.confirm(
+		`Deze bron wordt ${references} keer gebruikt. Verwijderen wist deze bronverwijzingen en maakt betrokken verificaties ongeldig. Doorgaan?`,
+	)) return;
+	removeSource(form.research, index);
+	sourceError.value = "";
+}
+
 async function save() {
 	error.value = "";
+	if (osmType.value && !form.research.osm?.value.elementId) {
+		error.value = "Vul een OSM element-ID in of kies ‘Niet ingesteld’.";
+		return;
+	}
 	saving.value = true;
 	try {
 		const payload = {
@@ -328,6 +583,12 @@ async function save() {
 			difficulty: form.difficulty,
 			tags: tagsInput.value.split(",").map((tag) => tag.trim()).filter(Boolean),
 			status: form.status,
+			research: {
+				...form.research,
+				osm: osmType.value && form.research.osm?.value.elementId ? form.research.osm : null,
+				wikidataQid: form.research.wikidataQid?.value ? form.research.wikidataQid : null,
+				rijksmonumentId: form.research.rijksmonumentId?.value ? form.research.rijksmonumentId : null,
+			},
 			...(!isNew.value ? { version: form.version } : {}),
 		};
 		const saved = await $fetch<ChurchForm>(
@@ -340,6 +601,7 @@ async function save() {
 		);
 		await router.replace(`/admin/kerken/${saved.id}`);
 		Object.assign(form, saved);
+		osmType.value = saved.research.osm?.value.elementType ?? "";
 		tagsInput.value = saved.tags.join(", ");
 	} catch (cause) {
 		error.value = apiError(cause);
@@ -376,6 +638,8 @@ function applySavedChurch(church: ChurchForm) {
 		mediaKey: church.mediaKey,
 		photos: [...church.photos],
 		primaryPhotoId: church.primaryPhotoId,
+		duplicateFlags: church.duplicateFlags ?? [],
+		duplicateScanStatus: church.duplicateScanStatus ?? "available",
 	});
 }
 
@@ -668,6 +932,49 @@ async function removePhoto(photo: ChurchPhoto) {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.75rem;
+}
+
+.research-placeholder {
+	display: grid;
+	gap: 1rem;
+	border-top: 1px solid var(--color-border);
+	padding-top: 1rem;
+}
+
+.research-placeholder h2,
+.research-placeholder h3 {
+	margin: 0;
+}
+
+.research-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+	gap: 1rem;
+}
+
+.research-source {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+	align-items: end;
+	gap: 0.75rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-default);
+	padding: 1rem;
+}
+
+.research-source-empty {
+	color: #5e5a54;
+}
+
+.duplicate-warnings {
+	border: 1px solid #a06a00;
+	border-radius: var(--radius-default);
+	padding: 0.75rem;
+	background: #fff7df;
+}
+
+.duplicate-warnings ul {
+	margin-bottom: 0;
 }
 
 .editor-error {
