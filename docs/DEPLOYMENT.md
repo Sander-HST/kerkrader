@@ -49,6 +49,27 @@ If Terraform cannot use the AWS CLI login profile directly, create a separate sh
 
 Review the plan; live provisioning requires explicit approval, successful domain delegation, and a release commit ready for deployment. Only then run `terraform -chdir=infra apply first.tfplan` (re-plan if stale). This first apply provisions infrastructure and the Lambda but does not publish the static frontend; the first release workflow will publish it. Keep the plan private and remove it once no longer needed. Retrieve the deploy role ARN with `terraform -chdir=infra output -raw github_deployment_role_arn` and put it in the production environment variable. The deployment role cannot update its own trust or inline policy by design; later IAM-policy changes require a separately approved admin Terraform operation, rather than self-escalation. Review the initial apply and subsequent plans for permissions required by provider operations.
 
+## Recover from a partial bootstrap apply
+
+If an initial apply failed after creating some resources, continue from the existing remote state and the unchanged key `kerkrader/production/terraform.tfstate`; do not create another bucket or state key. The failed apply may have left resources partially configured or tainted, and Lambda presence in state does not establish that it is healthy. Before planning, initialize the existing backend as above, then inspect the state and the function:
+
+```powershell
+terraform -chdir=infra state list
+terraform -chdir=infra state show aws_lambda_function.nitro
+aws lambda get-function-configuration --function-name kerkrader-production-nitro --region eu-west-1 --query "{State:State,LastUpdateStatus:LastUpdateStatus,ReservedConcurrentExecutions:ReservedConcurrentExecutions,LastUpdateStatusReason:LastUpdateStatusReason}"
+```
+
+Build the hotfix artifact from the reviewed release commit (`npm ci`, then `npm run build:lambda`) and create a **fresh** plan against the existing remote state. Do not reuse the plan saved by the failed apply:
+
+```powershell
+terraform -chdir=infra plan -input=false -out=hotfix.tfplan
+terraform -chdir=infra show hotfix.tfplan
+```
+
+Keep the plan private. Review every proposed replacement, taint recovery, and deletion, especially changes involving DynamoDB tables or other data-bearing resources. Apply the fresh plan only after maintainer approval. If AWS has a resource that is not represented in state, stop and document reconciliation for an authorized operator; do not delete it, create a duplicate, or edit/import state as part of this hotfix.
+
+The default `lambda_reserved_concurrency = -1` removes the function-specific concurrency ceiling until a quota-compatible reservation is explicitly configured. The account was verified to permit 10 concurrent executions at the time of the bootstrap, but AWS may change account quotas. Existing API Gateway per-route throttling and budget alerts remain in place; neither is a hard spending cap.
+
 ## Release a version
 
 1. Merge reviewed features to `main`; it runs validation but never deploys.
@@ -57,6 +78,8 @@ Review the plan; live provisioning requires explicit approval, successful domain
 4. Actions → Deploy production → Run workflow. Select **release/1.0** in the branch selector and enter **v1.0.0**. The preflight requires a stable SemVer tag matching the selected branch and exact dispatch commit, then full validation runs again without AWS access. The workflow never triggers from push, tag creation, or release publication. A mismatched or missing tag and `main` are rejected before AWS authorization.
 5. Approve the production jobs deliberately. The plan job builds the exact commit, generates the plan, and stores the plan, Lambda ZIP and frontend together in the private state bucket. Review the plan before allowing apply. The apply job uses that matching bundle, uploads static output, invalidates CloudFront and checks the database health endpoint. Check the actual website and play through all five rounds; a healthy database endpoint alone does not establish working gameplay.
 6. If a deployment fails after the apply, inspect state and start a fresh reviewed run; do not reuse a stale plan. For rollback, make a new patch release on the release branch containing the reviewed reversal; don't force-move existing release tags.
+
+For this `0.1.1` hotfix, forward-port only the API Gateway route dependency, CloudFront header-policy correction, and Lambda concurrency default to `main` for `v0.2.0`. Review the current `main` and coordinate the overlapping CloudFront headers and Lambda configuration with I1 (#41); do not merge the whole release branch if it conflicts. Preserve the newer admin, map, and research requirements and any separate map-origin/publisher boundaries in the forward-port.
 
 ## Production data (separate operator action)
 

@@ -21,6 +21,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: bash tests/verify-release.test.sh
+      - run: bash tests/infra-config.test.sh
       - run: npm ci
       - run: docker compose up -d
       - run: npm run db:init
