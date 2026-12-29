@@ -513,10 +513,116 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 }
 
-resource "aws_iam_role_policy" "github_deploy" {
-  name   = "${local.name_prefix}-github-deploy"
-  role   = aws_iam_role.github_deploy.id
-  policy = data.aws_iam_policy_document.github_deploy.json
+locals {
+  # Keep the release statements above intact; partition by capability, not by widening scopes.
+  github_deploy_policy_groups = {
+    control_plane = [
+      "DiscoverAndCreateResources",
+      "CreateApplicationBuckets",
+      "ManageHttpApi",
+      "ManageLogs",
+      "ManageMediaCleanupSchedule",
+      "ManageDnsRecords",
+      "ReadDnsChanges",
+      "ManageCertificate",
+      "ManageBudget",
+      "ManageLambdaAlarm",
+    ]
+    data_control = [
+      "ManageGameTables",
+      "ReadAdminSessionSecretMetadata",
+      "ManageChallengePointInTimeRecovery",
+      "ManageResearchPointInTimeRecovery",
+      "ManageMediaCleanupPointInTimeRecovery",
+    ]
+    delivery = [
+      "ManageCloudFrontResources",
+      "ReadApplicationBucketConfiguration",
+      "ManageSiteBucket",
+      "ManageMediaBucketConfiguration",
+      "ManageMapBucketConfiguration",
+      "InvalidateSiteDistribution",
+    ]
+    runtime = [
+      "ManageLambda",
+      "ReadLambdaExecutionRole",
+      "ReadLambdaExecutionBoundary",
+      "ReadMapPublisherRole",
+      "ReadDeploymentRole",
+      "ReadGitHubIdentityProvider",
+      "AccessTerraformState",
+      "ReadAndUpdateTerraformState",
+      "LockTerraformState",
+      "TransferPrivateDeploymentBundles",
+      "PassLambdaExecutionRole",
+    ]
+  }
+}
+
+data "aws_iam_policy_document" "github_deploy_managed" {
+  for_each = local.github_deploy_policy_groups
+
+  source_policy_documents = [jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      for statement in jsondecode(data.aws_iam_policy_document.github_deploy.json).Statement :
+      statement if contains(each.value, statement.Sid)
+    ]
+  })]
+}
+
+resource "aws_iam_policy" "github_deploy" {
+  for_each = local.github_deploy_policy_groups
+
+  name   = "${local.name_prefix}-github-deploy-${each.key}"
+  policy = data.aws_iam_policy_document.github_deploy_managed[each.key].json
+
+  lifecycle {
+    precondition {
+      condition     = sort(flatten(values(local.github_deploy_policy_groups))) == sort([for statement in jsondecode(data.aws_iam_policy_document.github_deploy.json).Statement : statement.Sid])
+      error_message = "Deployment policy groups must include every release statement exactly once."
+    }
+    precondition {
+      condition     = length(replace(data.aws_iam_policy_document.github_deploy_managed[each.key].json, "/\\s/", "")) < 6144
+      error_message = "Each deployment managed policy must remain below the IAM 6,144-character limit."
+    }
+  }
+}
+
+data "aws_iam_policy_document" "github_deploy_policy_read" {
+  statement {
+    sid     = "ReadDeploymentManagedPolicies"
+    actions = ["iam:GetPolicy", "iam:GetPolicyVersion"]
+    # Calculated names avoid a self-reference through this policy's own ARN.
+    resources = [
+      for capability in concat(keys(local.github_deploy_policy_groups), ["policy-read"]) :
+      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${local.name_prefix}-github-deploy-${capability}"
+    ]
+  }
+}
+
+resource "aws_iam_policy" "github_deploy_policy_read" {
+  name   = "${local.name_prefix}-github-deploy-policy-read"
+  policy = data.aws_iam_policy_document.github_deploy_policy_read.json
+
+  lifecycle {
+    precondition {
+      condition     = length(replace(data.aws_iam_policy_document.github_deploy_policy_read.json, "/\\s/", "")) < 6144
+      error_message = "The deployment policy-read policy must remain below the IAM 6,144-character limit."
+    }
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "github_deploy" {
+  for_each = local.github_deploy_policy_groups
+
+  role       = aws_iam_role.github_deploy.name
+  policy_arn = aws_iam_policy.github_deploy[each.key].arn
+}
+
+resource "aws_iam_role_policy_attachment" "github_deploy_policy_read" {
+  role       = aws_iam_role.github_deploy.name
+  policy_arn = aws_iam_policy.github_deploy_policy_read.arn
 }
 
 data "aws_iam_policy_document" "github_map_publisher_assume_role" {

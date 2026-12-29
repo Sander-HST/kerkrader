@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFile(path.join(ROOT, file), 'utf8');
 
-function policyStatements(source, policyName, endMarker) {
+function policyStatements(source, policyName) {
   const start = source.indexOf(`data "aws_iam_policy_document" "${policyName}"`);
   assert.notEqual(start, -1, `missing IAM policy document ${policyName}`);
-  const policy = source.slice(start, source.indexOf(endMarker, start));
+  const end = source.indexOf('\n}', start);
+  assert.notEqual(end, -1, `unterminated IAM policy document ${policyName}`);
+  const policy = source.slice(start, end);
   return [...policy.matchAll(/^ {2}statement \{\n([\s\S]*?)^ {2}\}/gm)].map(([, body]) => {
     const sid = body.match(/sid\s*=\s*"([^"]+)"/)?.[1];
     const actionBody = body.match(/actions\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? '';
@@ -29,8 +31,7 @@ test('Lambda runtime IAM is bounded to challenge, church, research, media cleanu
   const iam = await read('infra/iam.tf');
   const runtime = policyStatements(
     iam,
-    'lambda_runtime',
-    'resource "aws_iam_policy" "lambda_runtime_boundary"'
+    'lambda_runtime'
   );
   const expected = {
     WriteFunctionLogs: {
@@ -115,8 +116,7 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
 
   const deployStatements = policyStatements(
     iam,
-    'github_deploy',
-    'resource "aws_iam_role_policy" "github_deploy"'
+    'github_deploy'
   );
   const secretMetadata = deployStatements.find(({ sid }) => sid === 'ReadAdminSessionSecretMetadata');
   assert.deepEqual(secretMetadata.actions, ['secretsmanager:DescribeSecret']);
@@ -155,8 +155,7 @@ test('GitHub deployment role cannot change IAM roles or policies but remains a t
   const iam = await read('infra/iam.tf');
   const deploy = policyStatements(
     iam,
-    'github_deploy',
-    'resource "aws_iam_role_policy" "github_deploy"'
+    'github_deploy'
   );
   const actions = deploy.flatMap(({ actions }) => actions);
   for (const forbidden of [
@@ -209,8 +208,7 @@ test('GitHub deployment role cannot change IAM roles or policies but remains a t
 
   const mapPublisher = policyStatements(
     iam,
-    'github_map_publisher',
-    'resource "aws_iam_role_policy" "github_map_publisher"'
+    'github_map_publisher'
   );
   assert.equal(mapPublisher.length, 1);
   assert.deepEqual(mapPublisher[0].actions, ['s3:GetObject', 's3:PutObject']);
