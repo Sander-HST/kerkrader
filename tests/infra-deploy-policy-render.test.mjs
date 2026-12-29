@@ -116,7 +116,7 @@ test('rendered deployment managed policies preserve the original permissions and
     ...Object.fromEntries(['api', 'maps'].map((name) =>
       [`aws_cloudfront_origin_request_policy.${name}.id`, cloudfrontId])),
   };
-  const values = Object.fromEntries(Object.entries(refs).map(([key, value], index) => [`v${index}`, value]));
+  const values = Object.fromEntries(Object.values(refs).map((value, index) => [`v${index}`, value]));
   const refNames = Object.fromEntries(Object.keys(refs).map((key, index) => [key, `local.fixture_values.v${index}`]));
   const resolve = (text) => text.replace(
     /\b(?:data\.aws_[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+|aws_[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+|local\.[a-z0-9_]+|var\.[a-z0-9_]+)\b/g,
