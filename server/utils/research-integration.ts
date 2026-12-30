@@ -73,15 +73,9 @@ function assertTransport(event: H3Event): void {
 		}
 		const socket = event.node.req.socket as { encrypted?: boolean } | undefined;
 		const lambda = (event.node.req as typeof event.node.req & {
-			__unenv__?: { functionName?: unknown; awsRequestId?: unknown; invokedFunctionArn?: unknown };
+			__unenv__?: unknown;
 		}).__unenv__;
-		const trustedLambda = process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS === "aws-api-gateway" &&
-			typeof process.env.AWS_LAMBDA_FUNCTION_NAME === "string" &&
-			process.env.AWS_LAMBDA_FUNCTION_NAME.length > 0 &&
-			lambda?.functionName === process.env.AWS_LAMBDA_FUNCTION_NAME &&
-			typeof lambda.awsRequestId === "string" && lambda.awsRequestId.length > 0 &&
-			typeof lambda.invokedFunctionArn === "string" && lambda.invokedFunctionArn.startsWith("arn:aws:lambda:");
-		if (!socket?.encrypted && !trustedLambda) {
+		if (process.env.AWS_LAMBDA_FUNCTION_NAME || lambda !== undefined || socket?.encrypted !== true) {
 			throw createError({ statusCode: 503, statusMessage: "Research integration requires a trusted HTTPS transport." });
 		}
 		return;

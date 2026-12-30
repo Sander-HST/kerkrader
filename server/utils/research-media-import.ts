@@ -38,8 +38,23 @@ function fail(statusCode: number, statusMessage: string): never {
 	throw createError({ statusCode, statusMessage });
 }
 
+function containsControlCharacters(value: string, includeSpace = false): boolean {
+	return [...value].some((character) => {
+		const code = character.charCodeAt(0);
+		return code <= (includeSpace ? 32 : 31) || code === 127;
+	});
+}
+
 function validateHttpsUrl(value: unknown, host: string, field: string): URL {
 	if (typeof value !== "string" || value.length > 2048) fail(400, `Invalid ${field}.`);
+	if (!/^https:\/\//i.test(value) || containsControlCharacters(value, true) || value.includes("\\")) {
+		fail(400, `Unsupported ${field}.`);
+	}
+	const rawPath = value.match(/^https:\/\/[^/?#]*(\/[^?#]*)?/i)?.[1] ?? "";
+	if (rawPath.includes("\\") || /%(?:2f|5c)/i.test(rawPath) ||
+		rawPath.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
+		fail(400, `Unsupported ${field}.`);
+	}
 	let url: URL;
 	try {
 		url = new URL(value);
@@ -47,10 +62,58 @@ function validateHttpsUrl(value: unknown, host: string, field: string): URL {
 		return fail(400, `Invalid ${field}.`);
 	}
 	if (url.protocol !== "https:" || url.hostname.toLowerCase() !== host ||
-		url.username || url.password || url.port || url.hash) {
+		url.username || url.password || url.port || value.includes("#")) {
 		fail(400, `Unsupported ${field}.`);
 	}
 	return url;
+}
+
+function canonicalPageUrl(value: unknown): { url: string; title: string } {
+	const page = validateHttpsUrl(value, ALLOWED_PAGE_HOST, "source page URL");
+	if ((typeof value === "string" && value.includes("?")) || !page.pathname.startsWith("/wiki/File:")) {
+		fail(400, "Unsupported Wikimedia Commons file URL.");
+	}
+	let title: string;
+	try {
+		title = decodeURIComponent(page.pathname.slice("/wiki/".length)).replace(/_/g, " ");
+	} catch {
+		return fail(400, "Invalid source page URL.");
+	}
+	if (!title.startsWith("File:") || title.length > 255 || containsControlCharacters(title) || title.includes("\\")) {
+		fail(400, "Invalid source page URL.");
+	}
+	const path = title.slice("File:".length).split("/").map((part) =>
+		encodeURIComponent(part.replace(/ /g, "_"))).join("/");
+	return { url: `https://${ALLOWED_PAGE_HOST}/wiki/File:${path}`, title };
+}
+
+function canonicalImageUrl(value: unknown): string {
+	const image = validateHttpsUrl(value, ALLOWED_IMAGE_HOST, "image URL");
+	const rawQuery = typeof value === "string" ? value.split("?", 2)[1] : undefined;
+	if (rawQuery !== undefined) {
+		const seen = new Set<string>();
+		for (const entry of rawQuery.split("&")) {
+			const match = /^(utm_source|utm_medium|utm_campaign)=([A-Za-z0-9_-]{1,64})$/.exec(entry);
+			if (!match || seen.has(match[1]!)) fail(400, "Unsupported Wikimedia Commons tracking parameter.");
+			seen.add(match[1]!);
+		}
+	}
+	const match = /^\/wikipedia\/commons\/([a-f0-9])\/([a-f0-9]{2})\/((?:[a-zA-Z0-9._~()-]|%[0-9a-fA-F]{2})+)$/.exec(image.pathname);
+	if (!match || match[1] !== match[2]![0]) {
+		fail(400, "Unsupported Wikimedia Commons file URL.");
+	}
+	let filename: string;
+	try {
+		filename = decodeURIComponent(match[3]!);
+	} catch {
+		return fail(400, "Invalid Wikimedia Commons file URL.");
+	}
+	if (containsControlCharacters(filename) || /[/\\]/.test(filename) || filename === "." || filename === "..") {
+		fail(400, "Invalid Wikimedia Commons file URL.");
+	}
+	const encoded = encodeURIComponent(filename).replace(/[!'*]/g, (character) =>
+		`%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+	return `https://${ALLOWED_IMAGE_HOST}/wikipedia/commons/${match[1]}/${match[2]}/${encoded}`;
 }
 
 export function validateResearchMediaUrls(sourcePageUrl: unknown, imageUrl: unknown): {
@@ -58,22 +121,8 @@ export function validateResearchMediaUrls(sourcePageUrl: unknown, imageUrl: unkn
 	imageUrl: string;
 	title: string;
 } {
-	const page = validateHttpsUrl(sourcePageUrl, ALLOWED_PAGE_HOST, "source page URL");
-	const image = validateHttpsUrl(imageUrl, ALLOWED_IMAGE_HOST, "image URL");
-	if (page.search || !page.pathname.startsWith("/wiki/File:") ||
-		image.search || !/^\/wikipedia\/commons\/[a-z0-9/]+\/(?:[a-z0-9._~()-]|%[0-9a-f]{2})+$/i.test(image.pathname)) {
-		fail(400, "Unsupported Wikimedia Commons file URL.");
-	}
-	let title: string;
-	try {
-		title = decodeURIComponent(page.pathname.slice("/wiki/".length));
-	} catch {
-		return fail(400, "Invalid source page URL.");
-	}
-	if (!title.startsWith("File:") || title.length > 255 || title.includes("\0")) {
-		fail(400, "Invalid source page URL.");
-	}
-	return { sourcePageUrl: page.href, imageUrl: image.href, title };
+	const page = canonicalPageUrl(sourcePageUrl);
+	return { sourcePageUrl: page.url, imageUrl: canonicalImageUrl(imageUrl), title: page.title };
 }
 
 export function isPublicIpv4(address: string): boolean {
@@ -255,6 +304,10 @@ function normalizedAuthor(value: string): string {
 	return value.normalize("NFKC").toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+function canonicalLicenseUrl(value: string): string {
+	return REUSABLE_LICENSES.find(({ url }) => value === url || value === url.slice(0, -1))?.url ?? value;
+}
+
 export function verifyCommonsLicenseEvidence(
 	metadata: Record<string, unknown>,
 	request: { author: string; licenseId: string; licenseUrl: string },
@@ -273,7 +326,8 @@ export function verifyCommonsLicenseEvidence(
 	const match = REUSABLE_LICENSES.find((license) =>
 		license.id.toLowerCase() === licenseName.toLowerCase() &&
 		license.id.toLowerCase() === request.licenseId.trim().toLowerCase() &&
-		license.url === licenseUrl && license.url === request.licenseUrl);
+		license.url === canonicalLicenseUrl(licenseUrl) &&
+		license.url === canonicalLicenseUrl(request.licenseUrl));
 	if (!match) fail(422, "Commons does not confirm a supported compatible license.");
 
 	const artist = metadata.Artist && typeof metadata.Artist === "object"
@@ -315,7 +369,7 @@ function readInput(body: Record<string, unknown>) {
 		author: requestText(body.author, "author", 200),
 		credit: requestText(body.credit, "credit", 300),
 		licenseId: requestText(body.licenseId, "license identifier", 100),
-		licenseUrl: licenseUrl.href,
+		licenseUrl: canonicalLicenseUrl(licenseUrl.href),
 		description: requestText(body.description, "accessible description", 300),
 		version: Number(body.version),
 		idempotencyKey: requireIdempotencyKey(body.idempotencyKey),
@@ -323,10 +377,51 @@ function readInput(body: Record<string, unknown>) {
 }
 
 function assertPhotoNotAttached(church: ManagedChurch, input: ResearchPhotoImportInput): void {
-	if (church.management.photos.some((photo) => photo.imageUrl === input.imageUrl ||
-		(photo.source === input.sourcePageUrl && photo.creator.toLocaleLowerCase() === input.author.toLocaleLowerCase()))) {
+	if (church.management.photos.some((photo) => {
+		let imageUrl = photo.imageUrl;
+		let source = photo.source;
+		try { imageUrl = canonicalImageUrl(imageUrl); } catch { /* Retain legacy value. */ }
+		try { source = canonicalPageUrl(source).url; } catch { /* Retain legacy value. */ }
+		return imageUrl === input.imageUrl ||
+			(source === input.sourcePageUrl && photo.creator?.toLocaleLowerCase() === input.author.toLocaleLowerCase());
+	})) {
 		fail(409, "This Commons photo is already attached to the draft.");
 	}
+}
+
+export function verifyCommonsFileEvidence(payload: unknown, input: {
+	title: string;
+	imageUrl: string;
+	sourcePageUrl: string;
+}): Record<string, unknown> {
+	const pages = payload && typeof payload === "object" &&
+		(payload as Record<string, unknown>).query &&
+		typeof (payload as Record<string, unknown>).query === "object"
+		? ((payload as { query: { pages?: unknown } }).query.pages)
+		: undefined;
+	const page = Array.isArray(pages) ? pages[0] : undefined;
+	const info = page && typeof page === "object" &&
+		Array.isArray((page as Record<string, unknown>).imageinfo)
+		? ((page as { imageinfo: unknown[] }).imageinfo[0])
+		: undefined;
+	if (!page || typeof page !== "object" ||
+		typeof (page as Record<string, unknown>).title !== "string" ||
+		((page as { title: string }).title).replace(/_/g, " ") !== input.title ||
+		!info || typeof info !== "object") {
+		fail(422, "Commons could not verify this file.");
+	}
+	const imageInfo = info as Record<string, unknown>;
+	let urls: ReturnType<typeof validateResearchMediaUrls>;
+	try {
+		urls = validateResearchMediaUrls(imageInfo.descriptionurl, imageInfo.url);
+	} catch {
+		return fail(422, "The supplied image and source page do not match Commons.");
+	}
+	if (urls.imageUrl !== input.imageUrl || urls.sourcePageUrl !== input.sourcePageUrl ||
+		!imageInfo.extmetadata || typeof imageInfo.extmetadata !== "object" || Array.isArray(imageInfo.extmetadata)) {
+		fail(422, "The supplied image and source page do not match Commons.");
+	}
+	return imageInfo.extmetadata as Record<string, unknown>;
 }
 
 async function readCommonsEvidence(input: ReturnType<typeof readInput>) {
@@ -345,26 +440,7 @@ async function readCommonsEvidence(input: ReturnType<typeof readInput>) {
 	} catch {
 		return fail(502, "Commons returned invalid license metadata.");
 	}
-	const pages = payload && typeof payload === "object" &&
-		(payload as Record<string, unknown>).query &&
-		typeof (payload as Record<string, unknown>).query === "object"
-		? ((payload as { query: { pages?: unknown } }).query.pages)
-		: undefined;
-	const page = Array.isArray(pages) ? pages[0] : undefined;
-	const info = page && typeof page === "object" &&
-		Array.isArray((page as Record<string, unknown>).imageinfo)
-		? ((page as { imageinfo: unknown[] }).imageinfo[0])
-		: undefined;
-	if (!page || typeof page !== "object" || (page as Record<string, unknown>).title !== input.title ||
-		!info || typeof info !== "object") {
-		fail(422, "Commons could not verify this file.");
-	}
-	const imageInfo = info as Record<string, unknown>;
-	if (imageInfo.url !== input.imageUrl || imageInfo.descriptionurl !== input.sourcePageUrl ||
-		!imageInfo.extmetadata || typeof imageInfo.extmetadata !== "object") {
-		fail(422, "The supplied image and source page do not match Commons.");
-	}
-	return imageInfo.extmetadata as Record<string, unknown>;
+	return verifyCommonsFileEvidence(payload, input);
 }
 
 export async function createResearchPhotoImport(

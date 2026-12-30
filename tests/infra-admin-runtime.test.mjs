@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,102 @@ function policyStatements(source, policyName) {
     };
   });
 }
+
+test('checked-in Lambda ingress and identity policies do not grant direct invocation', async () => {
+  const files = (await readdir(path.join(ROOT, 'infra'))).filter((file) => file.endsWith('.tf'));
+  const source = (await Promise.all(files.map((file) => read(`infra/${file}`)))).join('\n');
+  assert.doesNotMatch(source, /^\s*module\s+"/m, 'modules require a fresh ingress review');
+  assert.doesNotMatch(source, /^\s*resource\s+"aws_lambda_function_url"/m);
+  assert.doesNotMatch(source, /\bnot_actions\s*=|\b(?:override_policy_documents|source_json|override_json)\s*=/);
+  assert.doesNotMatch(source, /^\s*data\s+"aws_iam_policy"/m, 'external IAM policies require review');
+
+  const resources = [...source.matchAll(/^resource "(aws_iam_[^"]+)" "([^"]+)" \{/gm)]
+    .map(([, type, name]) => `${type}.${name}`).sort();
+  assert.deepEqual(resources, [
+    'aws_iam_policy.github_deploy',
+    'aws_iam_policy.github_deploy_policy_read',
+    'aws_iam_policy.lambda_runtime_boundary',
+    'aws_iam_role.github_deploy',
+    'aws_iam_role.github_map_publisher',
+    'aws_iam_role.lambda',
+    'aws_iam_role.media_cleanup_lambda',
+    'aws_iam_role_policy.github_map_publisher',
+    'aws_iam_role_policy.lambda_runtime',
+    'aws_iam_role_policy.media_cleanup_lambda_runtime',
+    'aws_iam_role_policy_attachment.github_deploy',
+    'aws_iam_role_policy_attachment.github_deploy_policy_read',
+  ].sort());
+  const resourceBody = (type, name) => {
+    const match = source.match(new RegExp(`^resource "${type}" "${name}" \\{\\n([\\s\\S]*?)^\\}`, 'm'));
+    assert.ok(match, `missing ${type}.${name}`);
+    return match[1];
+  };
+  for (const [type, name, reference] of [
+    ['aws_iam_policy', 'lambda_runtime_boundary', 'data.aws_iam_policy_document.lambda_runtime.json'],
+    ['aws_iam_policy', 'github_deploy', 'data.aws_iam_policy_document.github_deploy_managed[each.key].json'],
+    ['aws_iam_policy', 'github_deploy_policy_read', 'data.aws_iam_policy_document.github_deploy_policy_read.json'],
+    ['aws_iam_role_policy', 'lambda_runtime', 'data.aws_iam_policy_document.lambda_runtime.json'],
+    ['aws_iam_role_policy', 'media_cleanup_lambda_runtime', 'data.aws_iam_policy_document.media_cleanup_lambda_runtime.json'],
+    ['aws_iam_role_policy', 'github_map_publisher', 'data.aws_iam_policy_document.github_map_publisher.json'],
+  ]) {
+    const assignments = [...resourceBody(type, name).matchAll(/^\s*policy\s*=\s*(.+)$/gm)];
+    assert.deepEqual(assignments.map(([, value]) => value.trim()), [reference]);
+  }
+  for (const [name, reference] of [
+    ['github_deploy', 'aws_iam_policy.github_deploy[each.key].arn'],
+    ['github_deploy_policy_read', 'aws_iam_policy.github_deploy_policy_read.arn'],
+  ]) {
+    const assignments = [...resourceBody('aws_iam_role_policy_attachment', name).matchAll(/^\s*policy_arn\s*=\s*(.+)$/gm)];
+    assert.deepEqual(assignments.map(([, value]) => value.trim()), [reference]);
+  }
+  assert.doesNotMatch(source, /\b(?:managed_policy_arns|inline_policy)\s*(?:=|\{)/, 'role policy additions require review');
+
+  const documents = [...source.matchAll(/^data "aws_iam_policy_document" "([^"]+)" \{/gm)]
+    .map(([, name]) => name).sort();
+  assert.deepEqual(documents, [
+    'github_assume_role', 'github_deploy', 'github_deploy_managed',
+    'github_deploy_policy_read', 'github_map_publisher', 'github_map_publisher_assume_role',
+    'lambda_assume_role', 'lambda_runtime', 'maps_read', 'media_cleanup_lambda_runtime',
+    'media_read', 'site_read',
+  ].sort());
+  const iam = await read('infra/iam.tf');
+  assert.equal((source.match(/\bsource_policy_documents\s*=/g) ?? []).length, 1);
+  const managed = iam.match(/^data "aws_iam_policy_document" "github_deploy_managed" \{\n([\s\S]*?)^\}/m);
+  assert.ok(managed);
+  assert.equal(managed[1].replace(/\s/g, ''), `
+    for_each = local.github_deploy_policy_groups
+    source_policy_documents = [jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        for statement in jsondecode(data.aws_iam_policy_document.github_deploy.json).Statement :
+        statement if contains(each.value, statement.Sid)
+      ]
+    })]
+  `.replace(/\s/g, ''));
+
+  const targets = ['lambda:InvokeFunction', 'lambda:InvokeFunctionUrl', 'lambda:InvokeAsync'];
+  const actionLists = [...source.matchAll(/\bactions\s*=\s*\[([\s\S]*?)\]/g)];
+  assert.ok(actionLists.length > 0);
+  for (const [, list] of actionLists) {
+    const actions = [...list.matchAll(/"([^"]+)"/g)].map(([, action]) => action);
+    assert.ok(actions.length && !list.replace(/"[^"]+"/g, '').replace(/[\s,]/g, ''), 'actions must be literal strings');
+    for (const action of actions) {
+      assert.ok(!action.includes('${'), `dynamic action requires review: ${action}`);
+      const pattern = new RegExp(`^${action.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+      assert.ok(!targets.some((target) => pattern.test(target)), `identity policy permits invocation: ${action}`);
+    }
+  }
+
+  const permissions = [...source.matchAll(/^resource "aws_lambda_permission" "([^"]+)" \{\n([\s\S]*?)^\}/gm)];
+  assert.deepEqual(permissions.map(([, name]) => name).sort(), ['allow_media_cleanup_schedule', 'api']);
+  const api = permissions.find(([, name]) => name === 'api')[2];
+  assert.match(api, /^\s*action\s*=\s*"lambda:InvokeFunction"\s*$/m);
+  assert.match(api, /^\s*function_name\s*=\s*aws_lambda_function\.nitro\.function_name\s*$/m);
+  assert.match(api, /^\s*principal\s*=\s*"apigateway\.amazonaws\.com"\s*$/m);
+  assert.match(api, /^\s*source_arn\s*=\s*"\$\{aws_apigatewayv2_api\.http\.execution_arn\}\/\*\/\*"\s*$/m);
+  const cleanup = permissions.find(([, name]) => name === 'allow_media_cleanup_schedule')[2];
+  assert.match(cleanup, /^\s*function_name\s*=\s*aws_lambda_function\.media_cleanup\.function_name\s*$/m);
+});
 
 test('Lambda runtime IAM is bounded to challenge, church, research, media cleanup, media storage, and admin-secret operations', async () => {
   const iam = await read('infra/iam.tf');

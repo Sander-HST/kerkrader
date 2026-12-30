@@ -106,7 +106,12 @@ test("research admission and transport fail closed before credential lookup", as
 		delete process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS;
 		await assert.rejects(request(lambda), { statusCode: 503 });
 		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
-		await assert.rejects(request(lambda), { statusCode: 401 });
+		await assert.rejects(request(lambda), { statusCode: 503 });
+		await assert.rejects(request({ ...lambda, socket: { encrypted: true } }), { statusCode: 503 });
+		await assert.rejects(request({ socket: { encrypted: true } }), { statusCode: 503 });
+		assert.equal(globalThis.__researchLookups, 0);
+		delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+		await assert.rejects(request({ ...lambda, socket: { encrypted: true } }), { statusCode: 503 });
 		await assert.rejects(request({ socket: { encrypted: true } }), { statusCode: 401 });
 		assert.deepEqual(await readBoundedJsonBody({
 			node: { req: { __unenv__: {}, body: '{"ok":true}' } },
@@ -117,10 +122,10 @@ test("research admission and transport fail closed before credential lookup", as
 			headers: { "content-type": "application/json" },
 		}, 32), { statusCode: 413 });
 		for (let index = 0; index < 305; index += 1) {
-			await assert.rejects(request(lambda), (error) => [401, 429].includes(error.statusCode));
+			await assert.rejects(request({ socket: { encrypted: true } }), (error) => [401, 429].includes(error.statusCode));
 		}
 		assert.equal(globalThis.__researchLookups, 300);
-		await assert.rejects(request(lambda), { statusCode: 429 });
+		await assert.rejects(request({ socket: { encrypted: true } }), { statusCode: 429 });
 		assert.equal(globalThis.__researchLookups, 300);
 	} finally {
 		for (const [name, value] of [

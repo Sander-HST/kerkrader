@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { processChurchPhoto } from "../server/utils/church-photo-processing.ts";
 import sharp from "sharp";
 
@@ -35,21 +32,19 @@ const importBundle = await build({
 									: "export const toResearchChurchView = church => ({ id: church.id, name: church.name, status: church.management.status, version: church.management.version });";
 				return { contents: source, loader: "js" };
 			});
+			builder.onResolve({ filter: /^[^./]/ }, (args) =>
+				args.path.startsWith("node:") ? undefined : { path: import.meta.resolve(args.path), external: true });
 		},
 	}],
 });
-const importerDirectory = await mkdtemp(join(tmpdir(), "kerkrader-media-import-"));
-await symlink(resolve("node_modules"), join(importerDirectory, "node_modules"), "dir");
-const importerPath = join(importerDirectory, "research-media-import.mjs");
-await writeFile(importerPath, importBundle.outputFiles[0].contents);
-const importer = await import(pathToFileURL(importerPath).href);
-await rm(importerDirectory, { recursive: true, force: true });
+const importer = await import(`data:text/javascript;base64,${Buffer.from(importBundle.outputFiles[0].contents).toString("base64")}`);
 const {
 	createResearchPhotoImport,
 	isPublicIpv4,
 	validateRemoteResponse,
 	validateResearchMediaUrls,
 	verifyCommonsLicenseEvidence,
+	verifyCommonsFileEvidence,
 } = importer;
 
 const allowedLicense = {
@@ -80,6 +75,61 @@ test("research import accepts only HTTPS file pages and original image URLs on C
 		"https://commons.wikimedia.org:8443/wiki/File:Church.jpg",
 		"https://upload.wikimedia.org/wikipedia/commons/a/a1/Church.jpg",
 	));
+});
+
+test("Commons URL canonicalization accepts narrow tracking and rejects ambiguous or changing queries and paths", () => {
+	const page = "https://commons.wikimedia.org/wiki/File:Church%20Square.jpg";
+	const image = "https://upload.wikimedia.org/wikipedia/commons/a/a1/Church%20Square.jpg";
+	assert.deepEqual(validateResearchMediaUrls(page, `${image}?utm_source=example&utm_medium=web&utm_campaign=test-1`), {
+		sourcePageUrl: "https://commons.wikimedia.org/wiki/File:Church_Square.jpg",
+		imageUrl: image,
+		title: "File:Church Square.jpg",
+	});
+	for (const suffix of [
+		"?", "?width=300", "?download=1", "?utm_source=a&utm_source=b",
+		"?utm_source=", "?utm_source=a%62", "?utm%5Fsource=test", "?utm_source=a+b",
+		"?utm_source=a&", "?utm_source=a&utm_medium=b&width=10", "#",
+	]) assert.throws(() => validateResearchMediaUrls(page, image + suffix), suffix);
+	for (const suffix of ["?", "?utm_source=example", "#"]) {
+		assert.throws(() => validateResearchMediaUrls(page + suffix, image), suffix);
+	}
+	assert.throws(() => validateResearchMediaUrls(page, `https:\\\\upload.wikimedia.org\\wikipedia\\commons\\a\\a1\\Church.jpg`));
+	for (const path of [
+		"/wikipedia/commons/thumb/a/a1/Church.jpg/100px-Church.jpg",
+		"/wikipedia/commons/a/a1/../a1/Church.jpg",
+		"/wikipedia/commons/a/a1/%2e%2e/a1/Church.jpg",
+		"/wikipedia/commons/a/a1/Church%2fother.jpg",
+		"/wikipedia/commons/a/a1/Church%5cother.jpg",
+		"/wikipedia/commons/a/b1/Church.jpg",
+	]) assert.throws(() => validateResearchMediaUrls(page, `https://upload.wikimedia.org${path}`), path);
+	assert.throws(() => validateResearchMediaUrls(
+		"https://commons.wikimedia.org/wiki/File:X/../File:Church.jpg", image,
+	));
+	assert.equal(validateResearchMediaUrls(page, image.replace("Church", "%43hurch")).imageUrl, image);
+});
+
+test("synthetic Commons evidence confirms the exact canonical source and original", () => {
+	const input = validateResearchMediaUrls(
+		"https://commons.wikimedia.org/wiki/File:Church_Square.jpg",
+		"https://upload.wikimedia.org/wikipedia/commons/a/a1/Church%20Square.jpg?utm_source=example",
+	);
+	const info = {
+		url: "https://upload.wikimedia.org/wikipedia/commons/a/a1/Church%20Square.jpg",
+		descriptionurl: "https://commons.wikimedia.org/wiki/File:Church%20Square.jpg",
+		extmetadata: allowedLicense,
+	};
+	const payload = (imageinfo = info, title = "File:Church Square.jpg") => ({
+		query: { pages: [{ title, imageinfo: [imageinfo] }] },
+	});
+	assert.equal(verifyCommonsFileEvidence(payload(), input), allowedLicense);
+	for (const changed of [
+		{ ...info, url: info.url.replace("Square", "Other") },
+		{ ...info, url: `${info.url}?width=300` },
+		{ ...info, url: info.url.replace("/commons/a/", "/commons/thumb/a/") },
+		{ ...info, descriptionurl: `${info.descriptionurl}?oldid=1` },
+		{ ...info, descriptionurl: info.descriptionurl.replace("Square", "Other") },
+	]) assert.throws(() => verifyCommonsFileEvidence(payload(changed), input), /match Commons/);
+	assert.throws(() => verifyCommonsFileEvidence(payload(info, "File:Other.jpg"), input), /verify this file/);
 });
 
 test("research import rejects private, link-local, reserved, and multicast IPv4 answers", () => {
@@ -124,6 +174,30 @@ test("research import requires Commons-confirmed reusable license and matching a
 		author: "Sample Author",
 		licenseId: "All rights reserved",
 		licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+	}), /license/);
+});
+
+test("supported Commons license slash variants canonicalize without accepting manipulated licenses", () => {
+	for (const [licenseId, licenseUrl] of [
+		["CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"],
+		["CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/"],
+		["CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/"],
+	]) {
+		for (const metadataUrl of [licenseUrl, licenseUrl.slice(0, -1)]) {
+			for (const requestedUrl of [licenseUrl, licenseUrl.slice(0, -1)]) {
+				assert.deepEqual(verifyCommonsLicenseEvidence({
+					...allowedLicense, LicenseShortName: { value: licenseId }, LicenseUrl: { value: metadataUrl },
+				}, { author: "Sample Author", licenseId, licenseUrl: requestedUrl }), { licenseId, licenseUrl });
+			}
+		}
+	}
+	for (const url of [
+		"https://creativecommons.org/licenses/by-sa/4.0/?x=1",
+		"https://creativecommons.org/licenses/by-sa/4.0/#x",
+		"https://creativecommons.org/licenses/by-sa/4.0//",
+		"https://creativecommons.org/licenses/by-nc/4.0/",
+	]) assert.throws(() => verifyCommonsLicenseEvidence(allowedLicense, {
+		author: "Sample Author", licenseId: "CC BY-SA 4.0", licenseUrl: url,
 	}), /license/);
 });
 
@@ -247,6 +321,59 @@ test("Commons import idempotent replay avoids a second external fetch or media w
 	assert.equal(result.auditRecorded, false);
 	assert.equal(fetchCount, 0);
 	assert.deepEqual(calls.order, []);
+});
+
+test("Commons import uses canonical identities for replay, fetch, storage and legacy duplicates", async () => {
+	const draft = makeDraft();
+	const calls = { order: [], image: await sharp({
+		create: { width: 20, height: 20, channels: 3, background: "#123456" },
+	}).png().toBuffer() };
+	const principal = { id: "research-token", scopes: ["media:import"] };
+	const audit = () => ({ id: "audit", recordType: "audit" });
+	const tracked = {
+		...importBody,
+		imageUrl: `${importBody.imageUrl}?utm_source=example&utm_medium=web`,
+		licenseUrl: importBody.licenseUrl.slice(0, -1),
+	};
+	const hashes = [];
+	let fetched;
+	let evidenceInput;
+	const services = importServices(draft, calls, {
+		getReplay: async (_principal, _key, hash) => { hashes.push(hash); return undefined; },
+		fetchEvidence: async (input) => { evidenceInput = input; return allowedLicense; },
+		fetchImage: async (url) => {
+			fetched = url.href;
+			return { bytes: calls.image, contentType: "image/png" };
+		},
+	});
+	const result = await createResearchPhotoImport(draft.id, tracked, principal, audit, {}, services);
+	assert.equal(fetched, importBody.imageUrl);
+	assert.equal(evidenceInput.imageUrl, importBody.imageUrl);
+	assert.equal(result.result.photo.imageUrl, importBody.imageUrl);
+	assert.equal(result.result.photo.source, importBody.sourcePageUrl);
+	assert.equal(result.result.photo.licenseUrl, importBody.licenseUrl);
+	await createResearchPhotoImport(draft.id, importBody, principal, audit, {}, {
+		...services,
+		getReplay: async (_principal, _key, hash) => { hashes.push(hash); return result.result; },
+	});
+	assert.equal(hashes[0], hashes[1]);
+
+	const duplicateDraft = makeDraft();
+	duplicateDraft.management.photos.push({
+		imageUrl: tracked.imageUrl, source: "https://example.test/other", creator: "Other",
+	});
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, importBody, principal, audit, {}, importServices(duplicateDraft, calls),
+	), (error) => error.statusCode === 409);
+
+	duplicateDraft.management.photos = [{
+		imageUrl: "https://example.test/other.jpg",
+		source: "https://commons.wikimedia.org/wiki/File:%43hurch.jpg",
+		creator: importBody.author,
+	}];
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, importBody, principal, audit, {}, importServices(duplicateDraft, calls),
+	), (error) => error.statusCode === 409);
 });
 
 test("Commons import fails closed for non-draft targets and duplicate photos", async () => {

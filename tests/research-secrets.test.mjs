@@ -78,6 +78,7 @@ test("production secret supports issuance, bounded authentication and revocation
 	process.env.NODE_ENV = "production";
 	process.env.NUXT_RESEARCH_SECRET_ID = "research-test-secret";
 	delete process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS;
+	delete process.env.AWS_LAMBDA_FUNCTION_NAME;
 	process.env.NUXT_RESEARCH_TOKEN_PEPPER = "local-must-not-be-used".repeat(3);
 	globalThis.useRuntimeConfig = () => ({
 		appURL: "https://example.test", dynamodbResearchIntegrationsTable: "research",
@@ -101,10 +102,16 @@ test("production secret supports issuance, bounded authentication and revocation
 			node: { req: { socket: {}, __unenv__: { functionName: "test", awsRequestId: "test", invokedFunctionArn: "arn:aws:lambda:region:account:function:test" } } },
 			headers: { "x-forwarded-proto": "https" },
 		};
+		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
+		process.env.AWS_LAMBDA_FUNCTION_NAME = "test";
 		const callsBeforeUntrusted = calls;
 		assert.equal(await mod.researchTokenPepperAvailable(untrustedEvent), false);
 		await assert.rejects(mod.makeResearchToken(untrustedEvent, input), { statusCode: 503 });
+		const forgedTls = { ...untrustedEvent, node: { req: { ...untrustedEvent.node.req, socket: { encrypted: true } } } };
+		assert.equal(await mod.researchTokenPepperAvailable(forgedTls), false);
+		await assert.rejects(mod.makeResearchToken(forgedTls, input), { statusCode: 503 });
 		assert.equal(calls, callsBeforeUntrusted);
+		delete process.env.AWS_LAMBDA_FUNCTION_NAME;
 		const callsBeforeMissingTable = calls;
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "" });
 		assert.equal(await mod.researchTokenPepperAvailable(event), false);
