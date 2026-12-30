@@ -19,7 +19,11 @@ List related changes the agent must not make.
 
 ## Dependencies
 
-List prerequisites, owners, or shared-contract decisions; use `None` when there are none.
+List prerequisites, owners, or shared-contract decisions; use `None` when there are none. Record native blocked-by issue relationships for hard prerequisites, and distinguish permitted parallel contract work and explicit human GO gates.
+
+## Risk and approval boundaries
+
+Record the proposed A0/A1/A2 classification, allowed files and any required maintainer decisions. The shared [agent delivery conventions](../agent-delivery.md) do not authorize automatic assignment or merge.
 
 ## Implementation requirements
 
