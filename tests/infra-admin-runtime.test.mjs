@@ -119,7 +119,7 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
     'resource "aws_iam_role_policy" "github_deploy"'
   );
   const secretMetadata = deployStatements.find(({ sid }) => sid === 'ReadAdminSessionSecretMetadata');
-  assert.deepEqual(secretMetadata.actions, ['secretsmanager:DescribeSecret']);
+  assert.deepEqual(secretMetadata.actions, ['secretsmanager:DescribeSecret', 'secretsmanager:GetResourcePolicy']);
   assert.deepEqual(secretMetadata.resources, ['data.aws_secretsmanager_secret.admin_session.arn']);
   const pitr = deployStatements.find(({ sid }) => sid === 'ManageChallengePointInTimeRecovery');
   assert.deepEqual(pitr.actions, ['dynamodb:UpdateContinuousBackups']);
