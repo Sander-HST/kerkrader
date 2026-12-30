@@ -47,7 +47,7 @@ terraform -chdir=infra plan -input=false -out=first.tfplan
 
 If Terraform cannot use the AWS CLI login profile directly, create a separate shared-config profile using `aws configure set credential_process "aws configure export-credentials --profile kerkrader" --profile kerkrader-terraform` and select that profile with `$env:AWS_PROFILE = "kerkrader-terraform"`. Do not export credentials into a file or paste them into GitHub.
 
-Review the plan; live provisioning requires explicit approval, successful domain delegation, and a release commit ready for deployment. Only then run `terraform -chdir=infra apply first.tfplan` (re-plan if stale). This first apply provisions infrastructure and the Lambda but does not publish the static frontend; the first release workflow will publish it. Keep the plan private and remove it once no longer needed. Retrieve the deploy role ARN with `terraform -chdir=infra output -raw github_deployment_role_arn` and put it in the production environment variable. The deployment role cannot update its own trust or inline policy by design; later IAM-policy changes require a separately approved admin Terraform operation, rather than self-escalation. Review the initial apply and subsequent plans for permissions required by provider operations.
+First inventory the account and state as described in the [managed-policy migration](#deployment-role-managed-policy-migration-operator-only). On a genuinely empty bootstrap, the deployment-role output and state addresses do not exist yet: use `terraform -chdir=infra state list` and `aws iam get-role --role-name kerkrader-production-github-deploy` (substitute the actual configured project/environment name) to check independently. Confirm `NoSuchEntity` rather than treating an authorization or network error as absence. Only a genuinely new bootstrap with no existing deployment role or legacy inline policy may use this initial full plan; an existing role requires the staged migration. Review the plan; live provisioning requires explicit approval, successful domain delegation, and a release commit ready for deployment. Confirm all five policy attachments are present. Only then run `terraform -chdir=infra apply first.tfplan` (re-plan if stale). This first apply provisions infrastructure and the Lambda but does not publish the static frontend; the first release workflow will publish it. Keep the plan private and remove it once no longer needed. Retrieve the deploy role ARN with `terraform -chdir=infra output -raw github_deployment_role_arn` and put it in the production environment variable. The deployment role cannot update its own trust or policies by design; later IAM-policy changes require a separately approved admin Terraform operation, rather than self-escalation. Review the initial apply and subsequent plans for permissions required by provider operations.
 
 ## Admin integration bootstrap (operator only)
 
@@ -56,7 +56,7 @@ Before deploying an admin-enabled release:
 1. Review the merged A1–A5 contracts, the map origin/publisher changes, and this infrastructure change together. Preserve existing tables, session TTL, private buckets, and published challenge history.
 2. Create a separate Google OAuth **Web application** for production with the exact authorized redirect URI `https://kerkrader.nl/api/auth/callback` (or `https://<configured-domain>/api/auth/callback`). Only `openid`, `email`, and `profile` scopes are used. Keep the local client and its localhost callback separate.
 3. An authorized operator creates the environment-specific Secrets Manager secret referenced by Terraform and populates its SecretString as JSON, through a protected console workflow, with keys `NUXT_APP_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET`, and `NUXT_ADMIN_EMAILS`. Use a stable private 32-random-byte secret encoded as 64 hex characters; use exact comma-separated administrator emails, not wildcards. Do not put secret values in Terraform variables, state, plans, build environment, CLI arguments, logs, artifacts, or source. Terraform reads only secret metadata; use the AWS-managed Secrets Manager key unless separately reviewed key access is configured.
-4. Separately approve and perform the existing MFA operator IAM bootstrap for the deployment role, Lambda execution role and its permissions boundary, including the exact challenge-table control-plane and secret-metadata permissions needed for refresh/create. Follow the targeted, separately reviewed procedure in [Infrastructure](../infra/README.md#validation-and-deployment). This must precede the release plan: the deployment role cannot grant its own new permissions or update the execution-role policy and boundary. Review all role-policy changes separately; do not broaden its trust or allow direct table-item or media-object writes. Because release authority includes updating Lambda code, it can indirectly use that function's permissions; protected releases and human review remain essential and are not replaced by direct IAM denies.
+4. Separately approve and perform the existing MFA operator IAM bootstrap for the deployment role, Lambda execution role and its permissions boundary, including the exact challenge-table control-plane and secret-metadata permissions needed for refresh/create. Follow the [staged deployment-role procedure](#deployment-role-managed-policy-migration-operator-only) and separately review other IAM changes. This must precede the release plan: the deployment role cannot grant its own new permissions or update the execution-role policy and boundary. Review all role-policy changes separately; do not broaden its trust or allow direct table-item or media-object writes. Because release authority includes updating Lambda code, it can indirectly use that function's permissions; protected releases and human review remain essential and are not replaced by direct IAM denies.
 5. Review a private, non-destructive infrastructure plan. Ensure the challenge table, Lambda runtime permissions and configuration are ready before the A3/A4 app version becomes active; preserve the saved-plan/build-bundle matching and production environment approvals. Only then perform the authorized tagged release procedure below. A rollback must retain the challenge table and snapshots and use a newly reviewed release; do not destroy or replace existing resources.
 
 Secret values are fetched on admin requests only and cached for up to five minutes per execution environment. Rotate them in the protected secret store, not through Terraform. Changes to the allowlist and Google credentials propagate after cache refresh; rotating the session secret invalidates existing admin sessions and in-flight logins. A failed refresh fails closed for admin access; public gameplay must remain available. No live setup or rotation is performed by this repository change.
@@ -155,6 +155,189 @@ The GitHub deployment role cannot and must not update its own trust or inline po
 The maintainer's v0.1.3 deployment reached Terraform refresh but was denied `lambda:GetFunctionCodeSigningConfig` on the Nitro function. The pinned AWS provider 6.75.0 reads the code-signing association even when none is configured ([function flatten/read implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/lambda/function.go#L2220-L2250)). The hotfix grants only this read action on the existing Nitro function ARN; it does not allow modifying code signing or change the runtime role.
 
 After reviewing/merging the hotfix and tagging `v0.1.4`, repeat the separate admin bootstrap procedure above using that exact tag, a fresh plan (e.g. `iam-v014.tfplan`), and the existing remote state. Review the policy/code changes and apply only after approval. Then dispatch **Deploy production** from `release/0.1` with version `v0.1.4`. No new resources are required by this fix. Live permission verification remains an operator step.
+
+## Deployment-role managed-policy migration (operator only)
+
+The existing hotfix PR targets `release/0.2`. A maintainer must review and merge it there, then forward-port the specific reviewed commits to `main` while preserving newer work. The agent does not merge, change other branches, tag, or apply. This migration is separate from releasing and from any other IAM bootstrap.
+
+The retained `data.aws_iam_policy_document.github_deploy` is the SID baseline, not a deployed inline policy. `locals.github_deploy_policy_groups` partitions its statements into `control_plane`, `data_control`, `delivery`, and `runtime`; `aws_iam_policy.github_deploy` and `aws_iam_role_policy_attachment.github_deploy` use those keys. The fifth policy and attachment, `aws_iam_policy.github_deploy_policy_read` and `aws_iam_role_policy_attachment.github_deploy_policy_read`, add only `iam:GetPolicy` and `iam:GetPolicyVersion` on the exact five deployment-policy ARNs so Terraform can refresh them. Apart from those reads, the intended permissions are unchanged. The baseline contains **no explicit Deny**; the role's inability to mutate IAM or directly access protected data is implicit denial, not an explicit guard. Other applicable policies, boundaries, SCPs and resource policies still matter.
+
+The old `aws_iam_role_policy.github_deploy` is absent from the final configuration. **Do not start with a full apply:** it could delete the orphan inline policy before replacements are attached. A first-ever bootstrap with no existing deployment role or legacy inline policy may instead apply a reviewed initial full plan containing all five attachments. If AWS and state disagree, stop and arrange authorized reconciliation; do not assume the role is new.
+
+### Inventory and compare
+
+Use the reviewed release commit, an MFA-backed human admin profile, and the same initialized remote backend and key as above. Check `aws sts get-caller-identity`; stop unless the account and identity are correct. Check every Terraform and AWS command succeeds, including pagination; stop on errors or incomplete output. Do not use the GitHub role, disable state locking, alter the state key, or reuse a saved plan after any state/configuration change. Keep state, plans and inventory private; never publish them or credentials as artifacts.
+
+```powershell
+aws login --profile kerkrader --region eu-west-1
+$env:AWS_PROFILE = "kerkrader"
+aws sts get-caller-identity
+terraform -chdir=infra state list
+terraform -chdir=infra state show aws_iam_role.github_deploy
+terraform -chdir=infra state show aws_iam_role_policy.github_deploy
+$roleArn = (terraform -chdir=infra output -raw github_deployment_role_arn).Trim()
+$roleName = ($roleArn -split '/')[-1]
+aws iam get-role --role-name $roleName
+aws iam list-role-policies --role-name $roleName
+aws iam list-attached-role-policies --role-name $roleName
+aws service-quotas get-service-quota --service-code iam --quota-code L-0DA4ABF3 --region us-east-1
+aws iam get-account-summary --query 'SummaryMap.AttachedPoliciesPerRoleQuota'
+
+$inline = (aws iam list-role-policies --role-name $roleName --output json | ConvertFrom-Json).PolicyNames
+$inlineSize = 0
+foreach ($name in $inline) {
+  $result = aws iam get-role-policy --role-name $roleName --policy-name $name --output json | ConvertFrom-Json
+  $result
+  $size = ($result.PolicyDocument | ConvertTo-Json -Depth 100 -Compress).Length
+  $inlineSize += $size
+  "Inline $name`: $size characters (conservative)"
+}
+"Inline aggregate: $inlineSize / 10240 characters; headroom: $(10240 - $inlineSize)"
+$attached = (aws iam list-attached-role-policies --role-name $roleName --output json | ConvertFrom-Json).AttachedPolicies
+foreach ($policy in $attached) {
+  $details = aws iam get-policy --policy-arn $policy.PolicyArn --output json | ConvertFrom-Json
+  $version = aws iam get-policy-version --policy-arn $policy.PolicyArn --version-id $details.Policy.DefaultVersionId --output json | ConvertFrom-Json
+  $details
+  $version
+  $size = ($version.PolicyVersion.Document | ConvertTo-Json -Depth 100 -Compress).Length
+  "Managed $($policy.PolicyArn): $size / 6144 characters; headroom: $(6144 - $size)"
+}
+```
+
+`state show` of the old address fails if it is absent; investigate rather than treating that failure as proof AWS has no inline policy. Check the returned trust document still has the exact configured federated OIDC provider ARN, subject `repo:Sander-HST@244898903/kerkrader@1486887807:environment:production` and STS audience. Inventory **all** inline documents and attached managed policies, including their actual default versions, not just the Terraform baseline. Compare the candidate full union of the four grouped documents and read policy against the actual existing union: production may have only an older release's partial permissions. Explicitly review and approve every added, removed or changed grant, resource, condition and SID; the intended addition is only `iam:GetPolicy` and `iam:GetPolicyVersion` on the exact five managed-policy ARNs and requires explicit approval. Preserve any explicit denies found in the actual old policies before attaching allows; do not infer their absence from the repository baseline. Do not proceed if equivalence and intentionally approved differences cannot be established.
+
+Check current attachments plus five new attachments against the account's actual quota; count already-attached new policies only once. Quota code `L-0DA4ABF3` is managed policies per role. The historical default was 10; the account's actual quota controls. Verify each candidate managed policy is within IAM's 6,144-character limit and the aggregate inline policies within 10,240 characters, excluding whitespace. The compact JSON counts above conservatively include any whitespace inside strings; verify exact IAM counts if the conservative bound exceeds a limit. Use the same approach on each fully resolved candidate plan document before Stage 1 and on actual default versions after it; inspect plans for unknown values. Stop if quota, sizes, comparisons or dependencies cannot be verified.
+
+Offline tests rendered the policies with the real AWS provider using 255-character table names, a 512-character secret name, a 12-digit account, 63-character bucket names and representative resource IDs. These are fixture measurements, not live production evidence:
+
+| Managed policy | Characters | Headroom to 6,144 |
+| --- | ---: | ---: |
+| `control_plane` | 3,562 | 2,582 |
+| `data_control` | 3,843 | 2,301 |
+| `delivery` | 3,106 | 3,038 |
+| `runtime` | 3,247 | 2,897 |
+| policy-read | 644 | 5,500 |
+
+The same fixture rendered inline policies of 3,425 characters for Lambda, 440 for the map publisher and 1,296 for cleanup; the configured deployment role has no inline policy. Actual AWS inventory still determines the applicable aggregate per role.
+
+### Stage 1: attach only
+
+Create a fresh private saved plan with **only attachment targets**; Terraform includes managed policies through their dependencies but should not select the orphan inline deletion:
+
+```powershell
+terraform -chdir=infra plan -input=false `
+  -target=aws_iam_role_policy_attachment.github_deploy `
+  -target=aws_iam_role_policy_attachment.github_deploy_policy_read `
+  -out=iam-attach.tfplan
+terraform -chdir=infra show -no-color iam-attach.tfplan
+```
+
+Review the entire plan, including policy documents, unknown values and dependencies. It must contain only the intended managed-policy and attachment creations: **no deletes, replacements, inline-policy changes, role/trust changes or unrelated resources**. Resource-ID references can pull in other infrastructure; if they do, stop and resolve ordering through a separately reviewed operator plan, not this apply. After explicit approval, apply only this freshly reviewed saved plan with the admin identity:
+
+```powershell
+terraform -chdir=infra apply -input=false iam-attach.tfplan
+terraform -chdir=infra state list
+terraform -chdir=infra state show 'aws_iam_policy.github_deploy["control_plane"]'
+terraform -chdir=infra state show 'aws_iam_policy.github_deploy["data_control"]'
+terraform -chdir=infra state show 'aws_iam_policy.github_deploy["delivery"]'
+terraform -chdir=infra state show 'aws_iam_policy.github_deploy["runtime"]'
+terraform -chdir=infra state show aws_iam_policy.github_deploy_policy_read
+terraform -chdir=infra state show 'aws_iam_role_policy_attachment.github_deploy["control_plane"]'
+terraform -chdir=infra state show 'aws_iam_role_policy_attachment.github_deploy["data_control"]'
+terraform -chdir=infra state show 'aws_iam_role_policy_attachment.github_deploy["delivery"]'
+terraform -chdir=infra state show 'aws_iam_role_policy_attachment.github_deploy["runtime"]'
+terraform -chdir=infra state show aws_iam_role_policy_attachment.github_deploy_policy_read
+```
+
+Repeat the AWS inventory commands above. Confirm the old inline document remains attached, all five intended managed policies are attached, and the actual default-version documents and sizes match the reviewed candidates and approved effective union. IAM is eventually consistent: wait and retry read-only inventory and simulations at bounded intervals (for example 10 seconds, at most six attempts); stop for investigation if results do not converge. Verify other attached/inline policies and the role trust remain unchanged. Complete the simulations below **before** removing the old policy.
+
+### Simulate representative permissions
+
+The old inline policy can mask a missing grant in the replacement policies. Therefore run each check both against the principal **and** against the actual candidate documents with that old inline document excluded. Include all other attached and inline policies in the custom simulation, including any denies; if the simulator's policy count/size limits prevent this, stop and arrange a separately reviewed equivalent simulation rather than skipping it. Use exact ARNs from state, Terraform outputs, and the AWS inventory. Set the following values from those verified results; the example object keys are harmless test names, and simulation does not perform the actions:
+
+```powershell
+$accountId = (aws sts get-caller-identity --query Account --output text).Trim()
+$stateBucket = "kerkrader-terraform-state-$accountId"
+$siteBucket = (terraform -chdir=infra output -raw site_bucket_name).Trim()
+$mediaBucket = (terraform -chdir=infra output -raw media_bucket_name).Trim()
+$mapsBucket = (terraform -chdir=infra output -raw maps_bucket_name).Trim()
+$distributionId = (terraform -chdir=infra output -raw cloudfront_distribution_id).Trim()
+$churchesTable = (terraform -chdir=infra output -raw churches_table_name).Trim()
+$challengesTable = (terraform -chdir=infra output -raw challenges_table_name).Trim()
+$runtimeRoleArn = Read-Host "Exact Nitro execution role ARN from Terraform state"
+$cleanupRoleArn = Read-Host "Exact cleanup execution role ARN from Terraform state"
+$mapRoleArn = (terraform -chdir=infra output -raw github_map_publisher_role_arn).Trim()
+$boundaryArn = Read-Host "Exact runtime boundary policy ARN from Terraform state"
+$secretArn = Read-Host "Exact admin secret ARN from metadata"
+$policyArns = @(
+  (Read-Host "Exact control_plane policy ARN"),
+  (Read-Host "Exact data_control policy ARN"),
+  (Read-Host "Exact delivery policy ARN"),
+  (Read-Host "Exact runtime policy ARN"),
+  (Read-Host "Exact policy-read policy ARN")
+)
+if (($policyArns | Select-Object -Unique).Count -ne 5 -or
+    @($policyArns | Where-Object { $_ -notin $attached.PolicyArn }).Count -ne 0) {
+  throw "Expected five distinct, verified attached policy ARNs"
+}
+$legacyName = Read-Host "Exact old inline policy name from AWS and Terraform state"
+if ($legacyName -notin $inline) { throw "Legacy inline policy not found" }
+$policyDocs = @()
+foreach ($policy in $attached) {
+  $details = aws iam get-policy --policy-arn $policy.PolicyArn --output json | ConvertFrom-Json
+  $version = aws iam get-policy-version --policy-arn $policy.PolicyArn --version-id $details.Policy.DefaultVersionId --output json | ConvertFrom-Json
+  $policyDocs += ($version.PolicyVersion.Document | ConvertTo-Json -Depth 100 -Compress)
+}
+foreach ($name in $inline | Where-Object { $_ -ne $legacyName }) {
+  $document = aws iam get-role-policy --role-name $roleName --policy-name $name --output json | ConvertFrom-Json
+  $policyDocs += ($document.PolicyDocument | ConvertTo-Json -Depth 100 -Compress)
+}
+function Test-DeploymentPermissions([string[]]$actions, [string[]]$resources) {
+  aws iam simulate-principal-policy --policy-source-arn $roleArn --action-names $actions --resource-arns $resources
+  aws iam simulate-custom-policy --policy-input-list $policyDocs --action-names $actions --resource-arns $resources
+}
+
+Test-DeploymentPermissions @("s3:GetObject","s3:PutObject","s3:DeleteObject") @("arn:aws:s3:::$stateBucket/kerkrader/production/terraform.tfstate.tflock")
+Test-DeploymentPermissions @("s3:GetObject","s3:PutObject","s3:DeleteObject") @("arn:aws:s3:::$stateBucket/kerkrader/production/terraform.tfstate")
+Test-DeploymentPermissions @("s3:GetObject","s3:PutObject","s3:DeleteObject") @("arn:aws:s3:::$stateBucket/kerkrader/production/deployments/simulation.zip", "arn:aws:s3:::$siteBucket/simulation.html")
+Test-DeploymentPermissions @("lambda:GetFunction","lambda:UpdateFunctionCode") @("arn:aws:lambda:eu-west-1:${accountId}:function:kerkrader-production-nitro")
+Test-DeploymentPermissions @("cloudfront:CreateInvalidation") @("arn:aws:cloudfront::${accountId}:distribution/$distributionId")
+Test-DeploymentPermissions @("iam:GetPolicy","iam:GetPolicyVersion") $policyArns
+Test-DeploymentPermissions @("iam:PassRole") @($runtimeRoleArn, $cleanupRoleArn)
+Test-DeploymentPermissions @("secretsmanager:DescribeSecret") @($secretArn)
+Test-DeploymentPermissions @("dynamodb:DescribeTable","dynamodb:DescribeContinuousBackups","dynamodb:UpdateContinuousBackups") @("arn:aws:dynamodb:eu-west-1:${accountId}:table/$challengesTable")
+
+Test-DeploymentPermissions @("iam:UpdateAssumeRolePolicy","iam:PutRolePolicy","iam:DeleteRolePolicy","iam:AttachRolePolicy","iam:DetachRolePolicy") @($roleArn, $runtimeRoleArn, $cleanupRoleArn, $mapRoleArn)
+Test-DeploymentPermissions @("iam:PutRolePermissionsBoundary","iam:DeleteRolePermissionsBoundary") @($runtimeRoleArn, $cleanupRoleArn)
+Test-DeploymentPermissions @("iam:CreatePolicyVersion","iam:SetDefaultPolicyVersion","iam:DeletePolicyVersion","iam:DeletePolicy") ($policyArns + $boundaryArn)
+Test-DeploymentPermissions @("dynamodb:GetItem","dynamodb:PutItem","dynamodb:DeleteItem") @("arn:aws:dynamodb:eu-west-1:${accountId}:table/$churchesTable")
+Test-DeploymentPermissions @("secretsmanager:GetSecretValue") @($secretArn)
+Test-DeploymentPermissions @("s3:GetObject","s3:PutObject","s3:DeleteObject") @("arn:aws:s3:::$mediaBucket/media/churches/simulation.webp", "arn:aws:s3:::$mapsBucket/maps/tiles/simulation.pmtiles")
+```
+
+Expect all lock, bundle, site, Lambda, invalidation, PassRole, metadata, challenge-table control-plane and five managed-policy read checks allowed; for state expect Get/Put allowed and Delete denied. Expect all IAM mutation, table-item, secret-value, media-object and map-object checks denied. Also simulate representative other game tables with their exact ARNs. Investigate every unexpected result before proceeding. The custom simulation omits the role's permissions boundary and external controls; principal simulation may omit SCP, resource-policy or context effects. Neither is proof of effective access or a replacement for a separately authorized deployment-role refresh. No live AWS inventory, simulation or apply was performed by the coding agent.
+
+### Stage 2: remove the old inline policy
+
+After verification and separate approval, confirm the old inline address in state corresponds to the actual old AWS role and policy, then create and review a **fresh targeted plan** against the same locked state. An offline Terraform 1.17.3 test with built-in `terraform_data` resources verified that targeting an attachment excludes an orphan and targeting the removed address selects its deletion; this is not a live AWS test.
+
+```powershell
+terraform -chdir=infra state show aws_iam_role_policy.github_deploy
+terraform -chdir=infra plan -input=false `
+  -target=aws_iam_role_policy.github_deploy `
+  -out=iam-remove-inline.tfplan
+terraform -chdir=infra show -no-color iam-remove-inline.tfplan
+```
+
+Apply it only if its sole resource change is deletion of `aws_iam_role_policy.github_deploy`; no managed-policy, attachment, role, trust, dependency or unrelated release changes are allowed. Otherwise stop. If AWS has the old policy but state lacks it, stop for explicitly approved reconciliation/import; never blindly delete it. Do not use the Stage 1 plan:
+
+```powershell
+terraform -chdir=infra apply -input=false iam-remove-inline.tfplan
+```
+
+Repeat inventory after deletion and confirm the old inline policy is absent in both AWS and state. Rebuild `$inline`, `$attached` and `$policyDocs` from that inventory and repeat both simulations, omitting the pre-removal legacy-presence check. Then review a new full plan for remaining separately authorized release changes. A release may legitimately contain other deltas, but they are not authorized by this migration.
+
+If Stage 1 partially fails, keep the old inline policy and any already-created attachments in place. Re-inventory AWS and state, check default versions and quota, then review a fresh attach-only plan; never detach working new policies or recreate the role as a shortcut. If removal or state reconciliation fails, stop and inspect both AWS and locked remote state before choosing an independently reviewed recovery; never overwrite state or reuse a stale plan.
 
 ## Deployment-role IAM audit and evidence
 
