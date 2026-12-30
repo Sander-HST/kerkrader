@@ -34,10 +34,33 @@ The API Gateway integration timeout is 29 seconds. Lambda defaults to a matching
 
 The Lambda execution role has a Terraform-managed permissions boundary equal to its least-privilege runtime policy and the boundary cannot be destroyed by Terraform. Its policy uses calculated exact ARNs from the configured region, account, and resource names; boundary setup does not require the challenge table to exist first. The GitHub OIDC deployment role can read (but cannot create, delete, or change) the Lambda execution role, its policy, or the boundary; it also cannot mutate its own IAM role or policy. IAM trust/policy/boundary changes therefore require a human-bootstrap identity with IAM authority.
 
-For an authorized bootstrap of these IAM changes, first confirm the pre-created secret exists and use the repository's normal initialized backend/state. A human with IAM authority must also review the cleanup execution role/policy and map publisher role/policy. A targeted plan may include dependencies outside IAM because the deployment policy references exact resource IDs. Inspect every proposed change; do not assume the following target list produces an IAM-only plan:
+The deployment policy is split into customer-managed policies grouped by statement SID plus a narrowly scoped managed-policy read policy. The original policy document remains the baseline, but the old inline resource is removed from configuration. Its absence is **not** permission to delete it first: an ordinary full plan can propose that unsafe deletion before the replacement policies are attached. Follow the [staged operator migration](../docs/DEPLOYMENT.md#deployment-role-managed-policy-migration-operator-only), including inventory, quota checks, attach-only plan, verification and simulation before a separately reviewed removal. The original baseline has no explicit denies: self-mutation and direct data access are implicitly denied by the absence of grants, not by an explicit guard.
+
+For Stage 1 only, after the runbook's inventory and comparison gates, an authorized operator creates and reviews an attach-only saved plan:
 
 ```sh
-terraform -chdir=infra plan \
+terraform -chdir=infra plan -input=false \
+  -target=aws_iam_role_policy_attachment.github_deploy \
+  -target=aws_iam_role_policy_attachment.github_deploy_policy_read \
+  -out=iam-attach.tfplan
+terraform -chdir=infra show -no-color iam-attach.tfplan
+```
+
+Do **not** run the following Stage 2 command together with Stage 1. Only after Stage 1's separately approved apply, inventory, equivalence checks and simulations succeed, confirm the old AWS policy corresponds to the orphan in state and prepare a fresh removal plan:
+
+```sh
+terraform -chdir=infra plan -input=false \
+  -target=aws_iam_role_policy.github_deploy \
+  -out=iam-remove-inline.tfplan
+terraform -chdir=infra show -no-color iam-remove-inline.tfplan
+```
+
+Apply either saved plan only after all corresponding runbook gates and explicit approval. Stage 1 must contain only intended managed-policy and attachment creations; Stage 2 must contain only the old inline-policy deletion. Stop on any unexpected change or mismatch.
+
+Other IAM bootstrap work, including the Lambda boundary, cleanup role and map-publisher role, is a **separate** human-approved operation, not part of either migration stage. Once the pre-created secret exists, an authorized operator can prepare and review a plan against the existing locked remote state:
+
+```sh
+terraform -chdir=infra plan -input=false \
   -target=aws_iam_policy.lambda_runtime_boundary \
   -target=aws_iam_role.lambda \
   -target=aws_iam_role_policy.lambda_runtime \
@@ -45,15 +68,20 @@ terraform -chdir=infra plan \
   -target=aws_iam_role_policy.media_cleanup_lambda_runtime \
   -target=aws_iam_role.github_map_publisher \
   -target=aws_iam_role_policy.github_map_publisher \
-  -target=aws_iam_role_policy.github_deploy \
-  -out=iam-bootstrap.tfplan
-terraform -chdir=infra show iam-bootstrap.tfplan
-terraform -chdir=infra apply iam-bootstrap.tfplan
+  -out=iam-other-bootstrap.tfplan
+terraform -chdir=infra show -no-color iam-other-bootstrap.tfplan
 ```
 
-Stop if the plan includes changes that have not been explicitly reviewed and authorized, including dependent resource creation or replacements. If an IAM-only bootstrap is required but cannot be produced, resolve the dependency ordering with a separately reviewed operator plan rather than applying it blindly. Do not use the GitHub OIDC role for this apply. After the IAM state is current, review a fresh full plan; do not assume all IAM deltas have disappeared. Future changes to these IAM resources require the same human-bootstrap process.
+Policy references can pull non-IAM dependencies into targeted plans. Stop on any unreviewed changes; never assume a targeted plan is IAM-only. Apply only after explicit approval and never use the GitHub OIDC role for IAM maintenance. Never reuse stale plans or disable state locking.
 
-The focused policy tests statically check the configured statements and resource boundaries; they do not simulate effective permissions against the target AWS account, organization SCPs, or resource policies. Before production bootstrap, an AWS operator separately authorized to use IAM policy simulation must verify the resulting deployment and Lambda role permissions in that account. No IAM simulation or live AWS operation is performed by local Terraform validation.
+The policy tests include an offline AWS-provider rendering of the baseline and managed policies, including quota checks. After backend-free initialization, run:
+
+```sh
+terraform -chdir=infra init -backend=false -input=false
+node --test tests/infra-deploy-policy-render.test.mjs
+```
+
+These checks do not simulate effective permissions against the target AWS account, organization SCPs, or resource policies. Before production bootstrap, an AWS operator separately authorized to use IAM policy simulation must verify the resulting deployment and Lambda role permissions in that account. No IAM simulation or live AWS operation is performed by local Terraform validation.
 
 Lambda code/configuration deployment remains available to the protected GitHub deployment role and passes only the named Lambda execution role. This is a trusted code-publishing capability: deployed code runs with the runtime permissions, including reading the configured admin secret. The permissions boundary prevents role-policy escalation but cannot prevent authorized (or compromised) code deployment from using the Lambda's intended permissions; do not treat lack of direct Secrets Manager access on the GitHub role as eliminating that indirect trust.
 
