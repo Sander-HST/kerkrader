@@ -428,6 +428,7 @@ export async function makeResearchToken(
 	event: H3Event,
 	input: { name: string; scopes: ResearchScope[]; expiresAt: number; createdBy: string },
 ): Promise<{ item: Record<string, unknown>; token: string; id: string }> {
+	assertTransport(event);
 	const { pepper } = await config(event);
 	const id = `kri_${randomBytes(16).toString("base64url")}`;
 	const secret = randomBytes(32).toString("base64url");
@@ -461,6 +462,7 @@ export function createResearchAuditEvent(
 
 export async function researchTokenPepperAvailable(event: H3Event): Promise<boolean> {
 	try {
+		assertTransport(event);
 		await config(event);
 		return true;
 	} catch {

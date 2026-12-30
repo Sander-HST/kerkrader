@@ -97,6 +97,14 @@ test("production secret supports issuance, bounded authentication and revocation
 		assert.equal(await mod.researchTokenPepperAvailable(event), false);
 		process.env.NUXT_RESEARCH_SECRET_ID = "research-test-secret";
 		payload = JSON.stringify({ NUXT_RESEARCH_TOKEN_PEPPER: "s".repeat(64) });
+		const untrustedEvent = {
+			node: { req: { socket: {}, __unenv__: { functionName: "test", awsRequestId: "test", invokedFunctionArn: "arn:aws:lambda:region:account:function:test" } } },
+			headers: { "x-forwarded-proto": "https" },
+		};
+		const callsBeforeUntrusted = calls;
+		assert.equal(await mod.researchTokenPepperAvailable(untrustedEvent), false);
+		await assert.rejects(mod.makeResearchToken(untrustedEvent, input), { statusCode: 503 });
+		assert.equal(calls, callsBeforeUntrusted);
 		const callsBeforeMissingTable = calls;
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "" });
 		assert.equal(await mod.researchTokenPepperAvailable(event), false);
@@ -108,7 +116,7 @@ test("production secret supports issuance, bounded authentication and revocation
 		const request = { ...event, headers: { authorization: "Bearer " + issued.token } };
 		const read = () => mod.runResearchRequest(request, { action: "search", scope: "churches:read" }, async () => ({ result: ["bounded"] }));
 		await assert.rejects(mod.runResearchRequest({
-			node: { req: { socket: {}, __unenv__: { functionName: "test", awsRequestId: "test", invokedFunctionArn: "arn:aws:lambda:region:account:function:test" } } },
+			node: untrustedEvent.node,
 			headers: { authorization: request.headers.authorization, "x-forwarded-proto": "https" },
 		}, { action: "search", scope: "churches:read" }, async () => ({ result: ["unexpected"] })), { statusCode: 503 });
 		assert.deepEqual(await read(), ["bounded"]);
