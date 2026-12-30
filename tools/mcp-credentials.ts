@@ -15,7 +15,6 @@ function validateOrigin(mode: string, raw: string) {
 		(mode !== "local" && mode !== "production")) {
 		throw new SafeError("Research origin must be loopback HTTP in local mode or an explicit HTTPS origin in production mode.");
 	}
-	if (mode === "local" && origin.hostname === "localhost") origin.hostname = "127.0.0.1";
 	return origin.origin;
 }
 

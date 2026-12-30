@@ -13,6 +13,10 @@ data "aws_secretsmanager_secret" "admin_session" {
   name = var.admin_secret_name
 }
 
+data "aws_secretsmanager_secret" "research_pepper" {
+  name = var.research_pepper_secret_name
+}
+
 locals {
   name_prefix  = "${var.project_name}-${var.environment}"
   site_bucket  = "${var.project_name}-${var.environment}-${data.aws_caller_identity.current.account_id}-site"

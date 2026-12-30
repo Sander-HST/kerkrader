@@ -12,7 +12,7 @@ import {
 export default defineEventHandler(async (event) => {
 	setResponseHeader(event, "Cache-Control", "no-store");
 	const admin = await requireAdmin(event);
-	if (!researchTokenPepperAvailable(event)) {
+	if (!await researchTokenPepperAvailable(event)) {
 		throw createError({ statusCode: 503, statusMessage: "Research token issuance is not configured." });
 	}
 	const body = await readBoundedJsonBody(event, 4 * 1024);
@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
 		throw createError({ statusCode: 400, statusMessage: "Invalid token name, scopes, or expiry." });
 	}
 	const now = Math.floor(Date.now() / 1000);
-	const token = makeResearchToken(event, {
+	const token = await makeResearchToken(event, {
 		name: body.name.trim(),
 		scopes: body.scopes as typeof RESEARCH_SCOPES[number][],
 		expiresAt: now + Number(body.expiresInDays) * 24 * 60 * 60,

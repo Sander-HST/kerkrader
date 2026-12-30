@@ -62,6 +62,10 @@ test('Lambda runtime IAM is bounded to challenge, church, research, media cleanu
       actions: ['secretsmanager:GetSecretValue'],
       resources: ['data.aws_secretsmanager_secret.admin_session.arn'],
     },
+    AccessResearchPepperSecret: {
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: ['data.aws_secretsmanager_secret.research_pepper.arn'],
+    },
     WriteChurchMedia: {
       actions: ['s3:DeleteObject', 's3:PutObject'],
       resources: ['arn:aws:s3:::${local.media_bucket}/media/churches/*'],
@@ -98,6 +102,12 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
   assert.match(locals, /data "aws_secretsmanager_secret" "admin_session"/);
   assert.doesNotMatch(`${locals}\n${iam}`, /resource "aws_secretsmanager_secret(?:_version)?"/);
   assert.match(lambda, /NUXT_ADMIN_SECRET_ID\s+=\s+data\.aws_secretsmanager_secret\.admin_session\.arn/);
+  assert.match(lambda, /NUXT_RESEARCH_SECRET_ID\s+=\s+data\.aws_secretsmanager_secret\.research_pepper\.arn/);
+  assert.match(lambda, /data\.aws_secretsmanager_secret\.research_pepper\.arn != data\.aws_secretsmanager_secret\.admin_session\.arn/);
+  assert.doesNotMatch(lambda, /NUXT_RESEARCH_TOKEN_PEPPER\s*=/);
+  assert.doesNotMatch(lambda, /NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS\s*=/);
+  assert.match(locals, /data "aws_secretsmanager_secret" "research_pepper"/);
+  assert.doesNotMatch(locals, /aws_secretsmanager_secret_version/);
   assert.match(lambda, /NUXT_APP_URL\s+=\s+"https:\/\/\$\{var\.domain_name\}"/);
   assert.match(lambda, /NUXT_PUBLIC_MEDIA_BASE_URL\s+=\s+"\/"/);
   for (const authField of [
@@ -121,6 +131,9 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
   const secretMetadata = deployStatements.find(({ sid }) => sid === 'ReadAdminSessionSecretMetadata');
   assert.deepEqual(secretMetadata.actions, ['secretsmanager:DescribeSecret', 'secretsmanager:GetResourcePolicy']);
   assert.deepEqual(secretMetadata.resources, ['data.aws_secretsmanager_secret.admin_session.arn']);
+  const researchMetadata = deployStatements.find(({ sid }) => sid === 'ReadResearchPepperSecretMetadata');
+  assert.deepEqual(researchMetadata.actions, ['secretsmanager:DescribeSecret', 'secretsmanager:GetResourcePolicy']);
+  assert.deepEqual(researchMetadata.resources, ['data.aws_secretsmanager_secret.research_pepper.arn']);
   const pitr = deployStatements.find(({ sid }) => sid === 'ManageChallengePointInTimeRecovery');
   assert.deepEqual(pitr.actions, ['dynamodb:UpdateContinuousBackups']);
   assert.deepEqual(pitr.resources, ['local.dynamodb_challenges_table_arn']);
