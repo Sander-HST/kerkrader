@@ -340,3 +340,18 @@ test("Commons import leaves durable cleanup intent if media storage fails", asyn
 	assert.deepEqual(calls.order.map(([step]) => step), ["cleanup"]);
 	assert.equal(calls.order[0][1].status, "pending");
 });
+
+test("Commons import leaves cleanup pending when the versioned transaction loses a race", async () => {
+	const draft = makeDraft();
+	const calls = { order: [], image: await sharp({
+		create: { width: 20, height: 20, channels: 3, background: "#123456" },
+	}).png().toBuffer() };
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, { ...importBody }, { id: "research-token", scopes: ["media:import"] },
+		() => ({ id: "audit", recordType: "audit" }), {}, importServices(draft, calls, {
+			transact: async () => { throw new Error("version conflict"); },
+		}),
+	), /version conflict/);
+	assert.deepEqual(calls.order.map(([step]) => step), ["cleanup", "store"]);
+	assert.equal(calls.order[0][1].status, "pending");
+});
