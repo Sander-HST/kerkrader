@@ -51,6 +51,19 @@ jobs = deploy.fetch("jobs")
   end
 end
 
+plan_steps = jobs.fetch("plan").fetch("steps")
+node_index = plan_steps.index { |step| step.fetch("uses", "").start_with?("actions/setup-node@") }
+npm_index = plan_steps.index { |step| step["run"] == %q!npm install --global npm@$(node -p "require('./package.json').engines.npm")! }
+check_index = plan_steps.index { |step| step["run"] == "npm run check:toolchain" }
+ci_index = plan_steps.index { |step| step["run"] == "npm ci" }
+check(node_index && npm_index && check_index && ci_index && node_index < npm_index && npm_index < check_index && check_index < ci_index,
+  "deploy/plan: install pinned npm after Node setup and before the toolchain check and npm ci")
+check(plan_steps[node_index].fetch("with").fetch("node-version-file") == "package.json", "deploy/plan: use pinned Node version")
+[node_index, npm_index, check_index, ci_index].each do |index|
+  step = plan_steps[index]
+  check(!step.key?("if") && !step["continue-on-error"], "deploy/plan: toolchain setup must not be skipped")
+end
+
 check(jobs.fetch("validate").fetch("needs") == "verify-release", "validation must follow release guard")
 check(jobs.fetch("validate").fetch("uses") == "./.github/workflows/validate.yml", "deployment must use local validation")
 %w[app terraform].each do |name|
