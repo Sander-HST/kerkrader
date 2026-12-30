@@ -64,6 +64,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
       - run: npm run check:toolchain
       - uses: hashicorp/setup-terraform@v3
         with:

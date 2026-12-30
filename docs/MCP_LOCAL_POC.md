@@ -23,70 +23,75 @@ model or as tool arguments.
 
 Follow [Development](DEVELOPMENT.md#install-and-configure) to configure local
 admin sign-in, the private research token pepper, DynamoDB Local, and MinIO.
-Start the app and sign in as an authorized local admin. Issue a separate
-short-lived service token as described in
-[Research integration service tokens](DEVELOPMENT.md#research-integration-service-tokens);
-grant only the scopes needed, up to `churches:read`,
+Start the app and sign in as an authorized local admin. Open
+`http://localhost:3000/admin/integraties` to issue a short-lived service token
+as described in [Research integration service tokens](DEVELOPMENT.md#research-integration-service-tokens).
+Select only the scopes needed, up to `churches:read`,
 `churches:create-draft`, `churches:update-draft`, `research:write`, and
-`media:import`. The MCP process never uses the admin session. Save the
-one-time token in a local secret manager, not in Git, a tool argument, a chat,
-or a log. Issue a separate token and pepper for each environment; rotate or
-revoke it if exposed.
+`media:import`. Include `churches:read` for connection verification and search.
+The MCP process never uses the admin session. The token is shown only when
+issued: copy it directly into the masked setup prompt, clear the clipboard
+afterwards, and revoke and replace it if lost or exposed. Never put it in Git,
+a tool argument, a chat, a command line, or a log. Use separate tokens and
+peppers for each environment.
 
-For example, after signing in on `http://localhost:3000`, an admin can run the
-following in that page's developer console to issue a local token and copy it
-to the clipboard. The browser may ask for clipboard permission. Paste it
-directly into the local secret manager, then clear the clipboard; do not share
-developer tools or network captures containing the response. If copying fails
-after issuance, revoke the token and issue a replacement.
+On Windows, run `npm run mcp:setup` from the repository root. Select the local
+environment (the default) and its loopback HTTP origin, then enter the token at
+the masked prompt. Production must be explicitly selected, uses HTTPS, and
+requires a separately issued production token. Production provisioning and
+HTTPS ingress must be verified separately as described in
+[Development](DEVELOPMENT.md#production-provisioning-status).
 
-```js
-await (async () => {
-  if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-  const sessionResponse = await fetch('/api/admin/session');
-  if (!sessionResponse.ok) throw new Error('Admin session unavailable');
-  const { csrfToken } = await sessionResponse.json();
-  const response = await fetch('/api/admin/integrations/research/tokens', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({
-      name: 'Local research MCP',
-      scopes: ['churches:read', 'churches:create-draft', 'churches:update-draft', 'research:write', 'media:import'],
-      expiresInDays: 30,
-    }),
-  });
-  if (!response.ok) throw new Error('Token issuance failed');
-  const { token } = await response.json();
-  await navigator.clipboard.writeText(token);
-})();
-```
+The credential is protected using Windows DPAPI and a restricted filesystem
+ACL for the current user, outside the checkout and plugin cache. It survives
+restarts, and a fresh local Codex
+session can load it without inheriting shell variables. This protection is not
+an isolation boundary against other processes running as the same Windows user.
+Keep the account and machine secure; do not weaken the host sandbox.
 
-On Windows, start the desktop application from a process that inherits these
-environment variables. For example, in a private PowerShell session, retrieve
-the token from your secret manager and enter it at the masked prompt:
+With the selected API running, setup verifies the connection with an
+authenticated read (eight-second timeout, 256 KiB response limit; redirects
+are rejected) before replacing the stored configuration. A failed check
+leaves the previous credential intact. For a non-secret decryptability check
+or to remove the saved configuration, run:
 
 ```powershell
-$env:KERKRADER_RESEARCH_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Research token' -AsSecureString)).Password
+npm run mcp:status
+npm run mcp:remove
 ```
 
-By default the API origin is `http://127.0.0.1:3000`. To use another local
-loopback port, set `KERKRADER_RESEARCH_ORIGIN` to that HTTP origin. For an
-explicitly selected production target, set `KERKRADER_RESEARCH_MODE` to
-`production` and `KERKRADER_RESEARCH_ORIGIN` to its HTTPS origin, for example:
+Removal deletes the local credential only; revoke the token separately in the
+admin page. To rotate, issue a replacement with only the required scopes, repeat setup,
+verify the connection, and then revoke the old token in the admin page. Repeat
+setup to change the selected environment or origin. An expired, revoked,
+invalid or unreadable credential needs replacement; setup and status do not
+reveal the saved token.
+If organizational PowerShell execution policy blocks the script, obtain
+authorized signing or policy approval instead of bypassing that policy.
 
-```powershell
-$env:KERKRADER_RESEARCH_MODE = 'production'
-$env:KERKRADER_RESEARCH_ORIGIN = 'https://kerkrader.nl'
-```
+### Compatibility environment
 
-Use the separately issued production token, not the local one. Do not put a
-token into plugin configuration, a command line, or a checked-in file.
-Close existing Desktop processes before launching from the configured
-environment; verify the plugin inherits the variables. If the launcher does not
-inherit them, consult its documentation for a private environment mechanism
-instead of embedding credentials in the plugin. Remove the process variable
-and close the shell when finished. Production provisioning and HTTPS ingress
-must be verified separately as described in [Development](DEVELOPMENT.md#production-provisioning-status).
+The stored credential is the normal Windows path. For clients without this
+store, an explicitly selected environment-variable compatibility mode is
+available. It requires `KERKRADER_RESEARCH_CREDENTIAL_SOURCE=environment`, a
+privately supplied `KERKRADER_RESEARCH_TOKEN`, and
+`KERKRADER_RESEARCH_TOKEN_ORIGIN` matching the selected canonical origin.
+`KERKRADER_RESEARCH_MODE` and `KERKRADER_RESEARCH_ORIGIN` select a non-default
+target. The saved store and environment credentials cannot be combined, and
+invalid or unreadable saved configuration does not fall back to environment
+credentials. Never put a token in a configuration file or command line.
+
+Codex documents `env_vars` as an allowlist for forwarding named variables to
+stdio servers; availability and behavior depend on the client and execution
+environment. Consult the [Codex MCP documentation](https://developers.openai.com/codex/mcp)
+before using this compatibility path, and remember that processes in the
+environment can read forwarded values. It is not needed for normal Windows
+onboarding and does not justify changing sandbox settings.
+The [Codex stdio launcher](https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/stdio_server_launcher.rs)
+includes Windows `SYSTEMROOT` and `LOCALAPPDATA` in its default environment;
+other client versions or sandbox profiles may behave differently. If the
+store is unavailable, check that the local executor uses the same Windows
+account and profile. Do not bypass sandbox restrictions to access it.
 
 ## Research workflow
 
@@ -145,20 +150,21 @@ Plus account may vary.
 1. Install a supported Node.js version on Windows. In a new PowerShell window,
    run `node --version` and `where.exe node`; ensure the same `node` is on the
    PATH inherited by the desktop app. Restart the app after changing PATH.
-2. Open this repository as a project in ChatGPT Desktop on the maintainer's
+2. Open this repository as a project in the desktop app on the maintainer's
    Plus account. From its root, run `npm ci` and `npm run test:mcp` in
    PowerShell. These checks do not install the plugin or establish Desktop
    compatibility.
-3. Restart ChatGPT Desktop, reopen the repository project, open the **Plugins
+3. Run `npm run mcp:setup` and complete the prompts described above.
+4. Restart the desktop app, reopen the repository project, open the **Plugins
    Directory**, select the **Kerkrader local** repository marketplace, and
    install **Kerkrader local**. Do not publish it. If the marketplace or local
    plugin is unavailable, record the observed blocker and stop.
-4. In a thread running locally in that project, select or mention the installed
-   plugin. Ask it to call `ping` and `get_version`, then discover and call a
-   research tool. Inspect the tool call details and results, not just the model's
-   paraphrase. Do not share account identifiers, credentials, or other sensitive
-   data. If direct local invocation is unavailable, stop; do not substitute a
-   hosted transport.
+5. In a local Codex session in that project, select or mention the installed
+   plugin. Ask it to call `ping` and `get_version`, then `search_churches`.
+   Inspect the tool call details and results, not just the model's paraphrase.
+   Do not share account identifiers, credentials, or other sensitive data. If
+   direct local invocation is unavailable, stop; do not substitute a hosted
+   transport.
 
 OpenAI documents local plugin copies under
 `~/.codex/plugins/cache/<marketplace>/<plugin>/local/` (on Windows, under the
