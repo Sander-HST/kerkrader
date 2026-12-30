@@ -176,10 +176,10 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
-    sid       = "ReadAdminSessionSecretMetadata"
+    sid = "ReadAdminSessionSecretMetadata"
     actions = [
-        "secretsmanager:DescribeSecret",
-        "secretsmanager:GetResourcePolicy"
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetResourcePolicy",
     ]
     resources = [data.aws_secretsmanager_secret.admin_session.arn]
   }
