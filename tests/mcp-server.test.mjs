@@ -306,8 +306,17 @@ test("responses and bounded errors redact tokens and retain useful failure detai
 		assert.ok(!JSON.stringify(license).includes(token));
 		handle((_req, res) => res.writeHead(401).end("{}"));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /mcp:setup/);
+		handle((_req, res) => res.writeHead(403).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /lacks the required scope/);
+		handle((_req, res) => res.writeHead(404).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Church or draft not found/);
+		handle((_req, res) => res.writeHead(409).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /draft version changed/);
+		handle((_req, res) => res.writeHead(422).end("{}"));
+		assert.match(JSON.stringify(await call(client, "import_church_photo", photoArgs)), /Commons license could not be verified/);
 		handle((_req, res) => res.writeHead(429, { "retry-after": "15" }).end(JSON.stringify({ message: token })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Retry after 15 seconds/);
+		assert.ok(!JSON.stringify(await call(client, "get_church", { id: record.id })).includes(token));
 		handle((_req, res) => res.end(JSON.stringify({ data: "x".repeat(300000) })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /size limit/);
 	});
