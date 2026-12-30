@@ -284,3 +284,59 @@ test("Commons import fails closed for non-draft targets and duplicate photos", a
 	), (error) => error.statusCode === 409);
 	assert.deepEqual(calls.order, []);
 });
+
+test("Commons import preserves an existing primary photo and returns the new version and credit", async () => {
+	const draft = makeDraft();
+	draft.management.primaryPhotoId = "existing-photo";
+	draft.management.photos.push({ id: "existing-photo", imageUrl: "https://example.test/other.jpg" });
+	const calls = { order: [], image: await sharp({
+		create: { width: 20, height: 20, channels: 3, background: "#123456" },
+	}).png().toBuffer() };
+	const result = await createResearchPhotoImport(
+		draft.id, { ...importBody }, { id: "research-token", scopes: ["media:import"] },
+		() => ({ id: "audit", recordType: "audit" }), {}, importServices(draft, calls),
+	);
+	const church = calls.order[2][1];
+	assert.equal(church.management.primaryPhotoId, "existing-photo");
+	assert.equal(church.mediaKey, draft.mediaKey);
+	assert.equal(church.management.photos.length, 2);
+	assert.equal(result.result.church.version, 2);
+	assert.equal(result.result.photo.attribution, importBody.credit);
+});
+
+test("Commons import rejects stale drafts and publication during image retrieval", async () => {
+	const draft = makeDraft();
+	const calls = { order: [], image: await sharp({
+		create: { width: 20, height: 20, channels: 3, background: "#123456" },
+	}).png().toBuffer() };
+	const principal = { id: "research-token", scopes: ["media:import"] };
+	const audit = () => ({ id: "audit", recordType: "audit" });
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, { ...importBody, version: 2 }, principal, audit, {}, importServices(draft, calls),
+	), (error) => error.statusCode === 409);
+	let reads = 0;
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, { ...importBody }, principal, audit, {}, importServices(draft, calls, {
+			getChurch: async () => {
+				reads += 1;
+				return reads === 1 ? draft : { ...draft, management: { ...draft.management, status: "available" } };
+			},
+		}),
+	), (error) => error.statusCode === 404);
+	assert.deepEqual(calls.order, []);
+});
+
+test("Commons import leaves durable cleanup intent if media storage fails", async () => {
+	const draft = makeDraft();
+	const calls = { order: [], image: await sharp({
+		create: { width: 20, height: 20, channels: 3, background: "#123456" },
+	}).png().toBuffer() };
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, { ...importBody }, { id: "research-token", scopes: ["media:import"] },
+		() => ({ id: "audit", recordType: "audit" }), {}, importServices(draft, calls, {
+			storePhoto: async () => { throw new Error("storage unavailable"); },
+		}),
+	), /storage unavailable/);
+	assert.deepEqual(calls.order.map(([step]) => step), ["cleanup"]);
+	assert.equal(calls.order[0][1].status, "pending");
+});
