@@ -88,7 +88,7 @@ test("Commons URL canonicalization accepts narrow tracking and rejects ambiguous
 	for (const suffix of [
 		"?", "?width=300", "?download=1", "?utm_source=a&utm_source=b",
 		"?utm_source=", "?utm_source=a%62", "?utm%5Fsource=test", "?utm_source=a+b",
-		"?utm_source=a&", "?utm_source=a&utm_medium=b&width=10", "#",
+		"?utm_source=a&", "?utm_source=a&utm_medium=b&width=10", "?utm_source=a?&width=300", "#",
 	]) assert.throws(() => validateResearchMediaUrls(page, image + suffix), suffix);
 	for (const suffix of ["?", "?utm_source=example", "#"]) {
 		assert.throws(() => validateResearchMediaUrls(page + suffix, image), suffix);
@@ -321,6 +321,37 @@ test("Commons import idempotent replay avoids a second external fetch or media w
 	assert.equal(result.auditRecorded, false);
 	assert.equal(fetchCount, 0);
 	assert.deepEqual(calls.order, []);
+});
+
+test("Commons import retries recognize validated pre-canonicalization fingerprints", async () => {
+	const draft = makeDraft();
+	const calls = { order: [], image: Buffer.alloc(0) };
+	const body = {
+		...importBody,
+		sourcePageUrl: "https://commons.wikimedia.org/wiki/File:Church,_Square.jpg",
+		imageUrl: "https://upload.wikimedia.org/wikipedia/commons/a/a1/Church%2C_Square.jpg",
+	};
+	const previous = JSON.stringify({ action: "import-commons-photo", id: draft.id, ...body, title: "File:Church,_Square.jpg" });
+	const replay = { church: { id: draft.id }, photo: { id: "prior-photo" } };
+	const services = importServices(draft, calls, {
+		getReplay: async (_principal, _key, hash, _event, _now, legacyHash) => {
+			const legacy = JSON.parse(legacyHash);
+			const expected = JSON.parse(previous);
+			assert.deepEqual(legacy, expected);
+			assert.notEqual(hash, legacyHash);
+			return replay;
+		},
+		getChurch: async () => { throw new Error("Replay must not fetch the draft"); },
+	});
+	const result = await createResearchPhotoImport(
+		draft.id, body, { id: "research-token", scopes: ["media:import"] }, () => ({}), {}, services,
+	);
+	assert.equal(result.result, replay);
+	assert.deepEqual(calls.order, []);
+	await assert.rejects(createResearchPhotoImport(
+		draft.id, { ...body, imageUrl: `${body.imageUrl}?utm_source=a?&width=300` },
+		{ id: "research-token", scopes: ["media:import"] }, () => ({}), {}, services,
+	), { statusCode: 400 });
 });
 
 test("Commons import uses canonical identities for replay, fetch, storage and legacy duplicates", async () => {

@@ -89,7 +89,8 @@ function canonicalPageUrl(value: unknown): { url: string; title: string } {
 
 function canonicalImageUrl(value: unknown): string {
 	const image = validateHttpsUrl(value, ALLOWED_IMAGE_HOST, "image URL");
-	const rawQuery = typeof value === "string" ? value.split("?", 2)[1] : undefined;
+	const queryStart = typeof value === "string" ? value.indexOf("?") : -1;
+	const rawQuery = typeof value === "string" && queryStart !== -1 ? value.slice(queryStart + 1) : undefined;
 	if (rawQuery !== undefined) {
 		const seen = new Set<string>();
 		for (const entry of rawQuery.split("&")) {
@@ -455,7 +456,17 @@ export async function createResearchPhotoImport(
 	if (!/^[\w-]{1,128}$/.test(id)) fail(400, "Invalid church ID.");
 	const input = readInput(body);
 	const requestHash = hashResearchPayload({ action: "import-commons-photo", id, ...input });
-	const replay = await services.getReplay(principal.id, input.idempotencyKey, requestHash, event);
+	const legacyPage = new URL(body.sourcePageUrl as string);
+	const legacyImage = new URL(body.imageUrl as string);
+	const legacyLicense = new URL(body.licenseUrl as string);
+	const legacyRequestHash = hashResearchPayload({
+		action: "import-commons-photo", id, ...input,
+		sourcePageUrl: legacyPage.href,
+		imageUrl: legacyImage.href,
+		title: decodeURIComponent(legacyPage.pathname.slice("/wiki/".length)),
+		licenseUrl: legacyLicense.href,
+	});
+	const replay = await services.getReplay(principal.id, input.idempotencyKey, requestHash, event, Date.now(), legacyRequestHash);
 	if (replay !== undefined) return { result: replay, auditRecorded: false, target: id };
 
 	const before = await services.getChurch(id, event);

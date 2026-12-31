@@ -50,7 +50,7 @@ test("production secret supports issuance, bounded authentication and revocation
 						export class SecretsManagerClient { async send(command) { return globalThis.__researchSecretFetch(command.input); } }
 					` : `
 						export const getResearchIntegrationRecord = async (id) => globalThis.__researchRecords.get(id);
-						export const getResearchIdempotencyRecord = async () => undefined;
+						export const getResearchIdempotencyRecord = async (id) => globalThis.__researchRecords.get(id);
 						export const consumeResearchRateLimit = async () => {};
 						export const writeResearchAudit = async (audit) => globalThis.__researchAudits.push(audit);
 					`,
@@ -134,6 +134,23 @@ test("production secret supports issuance, bounded authentication and revocation
 		assert.ok(!logged.includes(issued.token));
 		assert.ok(!logged.includes("s".repeat(64)));
 		assert.ok(!JSON.stringify(issued.item).includes("s".repeat(64)));
+
+		const key = "commons-import-retry-0001";
+		const idempotencyId = mod.researchIdempotencyId("research-token", key);
+		const response = { photo: "prior-photo" };
+		globalThis.__researchRecords.set(idempotencyId, { requestHash: "legacy", response, expiresAt: 200 });
+		assert.deepEqual(await mod.getIdempotentResult("research-token", key, "canonical", event, 100_000, "legacy"), response);
+		await assert.rejects(mod.getIdempotentResult("research-token", key, "different", event, 100_000, "other"), { statusCode: 409 });
+		assert.equal(await mod.getIdempotentResult("research-token", key, "canonical", event, 200_000, "legacy"), undefined);
+
+		process.env.NODE_ENV = "development";
+		delete process.env.NUXT_RESEARCH_SECRET_ID;
+		globalThis.useRuntimeConfig = () => ({
+			appURL: "http://[::1]:3000", dynamodbResearchIntegrationsTable: "research",
+			researchTokenPepper: process.env.NUXT_RESEARCH_TOKEN_PEPPER,
+		});
+		assert.equal(await mod.researchTokenPepperAvailable(event), true);
+		assert.ok((await mod.makeResearchToken(event, input)).token);
 	} finally {
 		process.env = previous.env;
 		globalThis.useRuntimeConfig = previous.config;

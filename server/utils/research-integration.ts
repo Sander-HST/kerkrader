@@ -81,7 +81,7 @@ function assertTransport(event: H3Event): void {
 		return;
 	}
 	if (origin.protocol !== "https:" &&
-		!(origin.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(origin.hostname))) {
+		!(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) {
 		throw createError({ statusCode: 503, statusMessage: "Research integration is unavailable." });
 	}
 }
@@ -166,11 +166,12 @@ export async function getIdempotentResult<T>(
 	requestHash: string,
 	event: H3Event,
 	now = Date.now(),
+	legacyRequestHash?: string,
 ): Promise<T | undefined> {
 	const id = researchIdempotencyId(tokenId, key);
 	const record = await getResearchIdempotencyRecord(id, event);
 	if (!record || record.expiresAt <= Math.floor(now / 1000)) return undefined;
-	if (record.requestHash !== requestHash) {
+	if (record.requestHash !== requestHash && (!legacyRequestHash || record.requestHash !== legacyRequestHash)) {
 		throw createError({ statusCode: 409, statusMessage: "Idempotency key was already used for a different request." });
 	}
 	return record.response as T;

@@ -193,7 +193,7 @@ async function withMock(fn, extraEnv = {}, options = {}) {
 	});
 	try {
 		await client.connect(transport);
-		await fn({ client, requests, handle: (callback) => { handler = callback; } });
+		await fn({ client, requests, origin, handle: (callback) => { handler = callback; } });
 	} finally {
 		await client.close();
 		backend.closeAllConnections();
@@ -370,7 +370,7 @@ test("Windows protected setup and isolated plugin enforce credential binding and
 		await mkdir(localData);
 		assert.match(run("Status").stdout, /not configured/);
 		const storedEnv = { LOCALAPPDATA: localData, KERKRADER_RESEARCH_CREDENTIAL_SOURCE: undefined, KERKRADER_RESEARCH_MODE: undefined, KERKRADER_RESEARCH_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN: undefined };
-		await withMock(async ({ client, requests, handle }) => {
+		await withMock(async ({ client, requests, handle, origin }) => {
 			handle((_req, res) => res.end(JSON.stringify(record)));
 			assert.equal((await call(client, "get_church", { id: record.id })).isError, undefined);
 			assert.equal(requests.at(-1).authorization, ["Bearer", token].join(" "));
