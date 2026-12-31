@@ -23,7 +23,7 @@ List prerequisites, owners, or shared-contract decisions; use `None` when there 
 
 ## Risk and approval boundaries
 
-Record the proposed A0/A1/A2 classification, allowed files and any required maintainer decisions. The shared [agent delivery conventions](../agent-delivery.md) do not authorize automatic assignment or merge.
+Record the proposed A0/A1/A2 classification, allowed files and any required maintainer decisions. The shared [agent instructions](../../AGENTS.md) do not authorize automatic assignment or merge.
 
 ## Implementation requirements
 
