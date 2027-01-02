@@ -28,15 +28,11 @@ function matches(pattern, value) {
   return new RegExp(`^${escaped}$`).test(value);
 }
 
-function permitsInvocation(policy, resourceArn, { principalServiceName, sourceArn }) {
-  const functionArn = policy.Statement
-    .flatMap((statement) => [statement.Resource].flat())
-    .find((arn) => typeof arn === 'string' && arn.startsWith('arn:aws:lambda:'));
-  const targetsWholeFunction = resourceArn === functionArn || resourceArn.startsWith(`${functionArn}:`);
-  if (!targetsWholeFunction) return false;
-
+function permitsInvocation(policy, resourceArn, {
+  principalServiceName, sourceArn, identityAllowed = false, action = 'lambda:InvokeFunction',
+}) {
   const isInvocationForFunction = (statement) =>
-    [statement.Action].flat().includes('lambda:InvokeFunction') &&
+    [statement.Action].flat().includes(action) &&
     [statement.Resource].flat().some((arn) =>
       matches(arn, resourceArn));
   const denied = policy.Statement.some((statement) => {
@@ -53,7 +49,7 @@ function permitsInvocation(policy, resourceArn, { principalServiceName, sourceAr
   });
   if (denied) return false;
 
-  return policy.Statement.some((statement) =>
+  return identityAllowed || policy.Statement.some((statement) =>
     statement.Effect === 'Allow' &&
     isInvocationForFunction(statement) &&
     statement.Principal?.Service === 'apigateway.amazonaws.com' &&
@@ -122,11 +118,13 @@ output "policy" { value = jsondecode(data.aws_iam_policy_document.nitro_invocati
     assert.deepEqual([allow.Resource].flat(), [functionArn]);
     assert.equal(allow.Condition.ArnLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/api/*`);
     assert.equal(denyPrincipal.Effect, 'Deny');
+    assert.deepEqual([denyPrincipal.Action].flat().sort(), ['lambda:InvokeAsync', 'lambda:InvokeFunction']);
+    assert.deepEqual([denyPrincipal.Resource].flat().sort(), [functionArn, `${functionArn}:*`].sort());
     assert.equal(denyPrincipal.Condition.StringNotEquals['aws:PrincipalServiceName'], 'apigateway.amazonaws.com');
     assert.equal(denySource.Effect, 'Deny');
+    assert.deepEqual([denySource.Action].flat(), ['lambda:InvokeFunction']);
+    assert.deepEqual([denySource.Resource].flat().sort(), [functionArn, `${functionArn}:*`].sort());
     assert.equal(denySource.Condition.ArnNotLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/api/*`);
-    assert.ok(policy.Statement.every((statement) => [statement.Resource].flat().every((arn) => arn === functionArn)),
-      'the unqualified policy must cover the whole function, including aliases and versions');
 
     const invoke = (resourceArn, principalServiceName, sourceArn) =>
       permitsInvocation(policy, resourceArn, { principalServiceName, sourceArn });
@@ -150,6 +148,24 @@ output "policy" { value = jsondecode(data.aws_iam_policy_document.nitro_invocati
       'direct invocation of a qualified version remains denied by the whole-function policy');
     assert.equal(invoke(`${functionArn}:production`, undefined, undefined), false,
       'direct invocation of a qualified alias remains denied by the whole-function policy');
+
+    const approvedSource = `${apiExecutionArn}/$default/GET/api/integrations/research/churches`;
+    const withoutDeny = (sid) => ({
+      ...policy,
+      Statement: policy.Statement.filter((statement) => statement.Sid !== sid),
+    });
+    for (const arn of [functionArn, `${functionArn}:42`, `${functionArn}:production`]) {
+      for (const action of ['lambda:InvokeFunction', 'lambda:InvokeAsync']) {
+        const direct = { identityAllowed: true, sourceArn: approvedSource, action };
+        assert.equal(permitsInvocation(policy, arn, direct), false, `${action} direct call to ${arn} is denied`);
+        assert.equal(permitsInvocation(withoutDeny(denyPrincipal.Sid), arn, direct), true,
+          `${action} direct call to ${arn} is allowed without the principal deny`);
+      }
+      const wrongSource = { identityAllowed: true, principalServiceName: 'apigateway.amazonaws.com' };
+      assert.equal(permitsInvocation(policy, arn, wrongSource), false, `missing source for ${arn} is denied`);
+      assert.equal(permitsInvocation(withoutDeny(denySource.Sid), arn, wrongSource), true,
+        `missing source for ${arn} is allowed without the source deny`);
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

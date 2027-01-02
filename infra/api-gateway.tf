@@ -92,7 +92,7 @@ data "aws_iam_policy_document" "nitro_invocation" {
     }
 
     actions   = ["lambda:InvokeFunction", "lambda:InvokeAsync"]
-    resources = [aws_lambda_function.nitro.arn]
+    resources = [aws_lambda_function.nitro.arn, "${aws_lambda_function.nitro.arn}:*"]
 
     condition {
       test     = "StringNotEquals"
@@ -111,7 +111,7 @@ data "aws_iam_policy_document" "nitro_invocation" {
     }
 
     actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.nitro.arn]
+    resources = [aws_lambda_function.nitro.arn, "${aws_lambda_function.nitro.arn}:*"]
 
     condition {
       test     = "ArnNotLike"
