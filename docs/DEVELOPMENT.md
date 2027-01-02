@@ -208,6 +208,47 @@ To publish an existing validated archive from Windows without regenerating it, u
 
 The CI workflow runs these application checks, DynamoDB Local integration, deployment builds, and Terraform validation. The production workflow has explicit stable release version selection and separate AWS authorization and deployment steps. See [Deployment](DEPLOYMENT.md) for the first authorized bootstrap and release procedure; do not invoke it or apply infrastructure without explicit approval.
 
+### Validation and release evidence
+
+`Validate` reports the existing `app` and `terraform` checks for pull requests,
+testing GitHub's merge candidate rather than just the PR head. Pushes to `main`
+and stable `release/MAJOR.MINOR` branches validate the pushed commit fully;
+feature and patch staging branch pushes do not start a separate validation.
+Create a protected release branch from a commit with the required successful
+checks. A PR merge candidate and a later protected-branch commit can differ and
+are intentionally validated separately. Superseded standalone runs for the same
+PR or push ref are cancelled; production calls are isolated.
+All PRs currently run the full suite, including documentation-only changes:
+the narrow documentation allowlist and complete merge-diff handling have not
+been established safely. Terraform-only changes also retain app checks because
+application and deployment tests consume infrastructure configuration.
+
+After release branch, tag and SHA verification, a deployment may reuse only
+recent full-coverage evidence from a trusted same-repository push to `main` or
+the selected stable release branch at that exact SHA. Missing, stale, ambiguous
+or unsuccessful evidence falls back to fresh full validation. The explicit
+deployment gate blocks other outcomes. Deployment builds are still made on the
+selected release commit in the plan job and paired with its private saved plan;
+no executable build artifact is promoted from a previous run.
+
+`npm test` covers cartography, game, admin and database suites. Full validation
+also runs the standalone MCP and map-publishing tests, release/checkout and
+infrastructure boundary checks, browser tests, and deployment artifact tests.
+
+The default Nuxt, static and Lambda builds exercise distinct presets and are
+retained, including the static secret-leak and Lambda archive checks. Builds use
+the pinned Node/npm toolchain; extracted Lambda artifacts are separately tested
+on Node 22, matching the configured Lambda runtime. Chromium installation in the
+baseline PR run took 20 seconds and offline Terraform initialization 8 seconds.
+No browser or provider cache was added without measured net savings; npm's
+download cache remains enabled and `npm ci` remains mandatory.
+
+The three historical validation runs linked from #81 consumed approximately
+16m 18s of combined job time, not wall-clock time or Copilot AI usage. The
+patch-staging push in that event pattern no longer triggers standalone
+validation; PR and protected-branch checks remain. Hosted post-change runner
+time and cache hit rates are not yet measured.
+
 ## Troubleshooting
 
 - **Gameplay map unavailable:** run the documented local PMTiles byte-range server and verify `NUXT_PUBLIC_CARTOGRAPHY_ARCHIVE_URL` in `.env`; production uses `/maps/manifests/active.json`. The game displays a retry message and retains coordinate entry when map data is unavailable.

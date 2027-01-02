@@ -31,12 +31,59 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: bash scripts/verify-release.sh "$RELEASE_VERSION" "$GITHUB_REF" "$GITHUB_SHA"
 
-  validate:
+  evidence:
     needs: verify-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.evidence.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Verify checked-out event commit
+        run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - name: Check validation evidence
+        id: evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-validation-evidence.mjs
+
+  validate:
+    needs: [verify-release, evidence]
+    if: ${{ needs.evidence.outputs.reuse == 'false' }}
     uses: ./.github/workflows/validate.yml
 
+  validation-gate:
+    needs: [verify-release, evidence, validate]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require trusted or fresh validation
+        env:
+          RELEASE_RESULT: ${{ needs.verify-release.result }}
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          REUSE: ${{ needs.evidence.outputs.reuse }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+        run: |
+          if [[ "$RELEASE_RESULT" == "success" && "$EVIDENCE_RESULT" == "success" ]] &&
+             { [[ "$REUSE" == "true" && "$VALIDATE_RESULT" == "skipped" ]] ||
+               [[ "$REUSE" == "false" && "$VALIDATE_RESULT" == "success" ]]; }; then
+            echo "Production validation gate passed."
+          else
+            echo "Production validation gate failed."
+            exit 1
+          fi
+
   plan:
-    needs: validate
+    needs: validation-gate
     runs-on: ubuntu-latest
     environment: production
     permissions:
