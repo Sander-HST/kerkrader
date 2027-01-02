@@ -4,10 +4,14 @@ on:
     workflow_call:
     pull_request:
     push:
-        branches: [main, "release/*"]
+        branches: [main, "release/[0-9]+.[0-9]+"]
 
 permissions:
     contents: read
+
+concurrency:
+    group: ${{ github.event_name == 'pull_request' && format('validate-pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('validate-production-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'workflow_call' && format('validate-call-{0}-{1}', github.run_id, github.run_attempt) || format('validate-push-{0}', github.ref) }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
     app:
@@ -22,22 +26,46 @@ jobs:
               with:
                   node-version-file: package.json
                   cache: npm
-
-            - run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
-            - run: npm run check:toolchain
-            - run: node --test tests/toolchain.test.mjs
-            - run: node --test tests/infra-admin-runtime.test.mjs
-            - run: bash tests/verify-release.test.sh
-            - run: bash tests/infra-config.test.sh
-            - run: npm ci
-            - run: git diff --exit-code -- package-lock.json
-            - run: docker compose up -d
-            - run: npm run db:init
-            - run: npm run lint
-            - run: npm run typecheck
-            - run: npm test
-            - run: npx playwright install --with-deps chromium
-            - run: npm run test:e2e
+            - name: Install pinned npm
+              run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
+            - name: Check pinned toolchain
+              run: npm run check:toolchain
+            - name: Test toolchain
+              run: node --test tests/toolchain.test.mjs
+            - name: Test infra admin runtime
+              run: node --test tests/infra-admin-runtime.test.mjs
+            - name: Test release workflow checkout
+              run: bash tests/verify-release.test.sh
+            - name: Test infra configuration
+              run: bash tests/infra-config.test.sh
+            - name: Install dependencies deterministically
+              run: npm ci
+            - name: Verify lockfile unchanged
+              run: git diff --exit-code -- package-lock.json
+            - name: Test validation evidence helper
+              run: node --test tests/ci-validation-evidence.test.mjs
+            - name: Test deployment validation gate
+              run: ruby tests/deploy-validation-gate.test.rb
+            - name: Test validate workflow wiring
+              run: ruby tests/validate-workflow.test.rb
+            - name: Test MCP server
+              run: node --test tests/mcp-server.test.mjs
+            - name: Test map publishing
+              run: node --test tests/map-publishing.test.mjs
+            - name: Lint
+              run: npm run lint
+            - name: Typecheck
+              run: npm run typecheck
+            - name: Start integration services
+              run: docker compose up -d
+            - name: Initialize DynamoDB
+              run: npm run db:init
+            - name: Run test suites
+              run: npm test
+            - name: Install Playwright Chromium
+              run: npx playwright install --with-deps chromium
+            - name: Run end-to-end tests
+              run: npm run test:e2e
             - uses: actions/upload-artifact@v4
               if: failure()
               with:
@@ -45,12 +73,16 @@ jobs:
                   path: test-results/
                   if-no-files-found: ignore
                   retention-days: 7
-            - run: npm run build
-            - run: npm run generate:static
+            - name: Build Nuxt app
+              run: npm run build
+            - name: Generate static app
+              run: npm run generate:static
               env:
                   NUXT_APP_SECRET: kerkrader-private-build-marker-41
-            - run: npm run build:lambda
-            - run: node --test tests/cloudfront-pretty-urls.test.mjs tests/static-admin-deep-link.test.mjs
+            - name: Build Lambda app
+              run: npm run build:lambda
+            - name: Test static deployment artifacts
+              run: node --test tests/cloudfront-pretty-urls.test.mjs tests/static-admin-deep-link.test.mjs
             - name: Package Lambda verification archive
               run: |
                   mkdir -p .deploy/lambda-verification-extract
@@ -60,9 +92,12 @@ jobs:
             - uses: actions/setup-node@v4
               with:
                   node-version: "22"
-            - run: node --test tests/deployment-artifacts.test.mjs tests/lambda-upload.integration.test.mjs
+            - name: Test deployment artifacts and Lambda upload
+              run: node --test tests/deployment-artifacts.test.mjs tests/lambda-upload.integration.test.mjs
               env:
                   LAMBDA_ARTIFACT_DIR: .deploy/lambda-verification-extract
+            - name: Full app validation complete
+              run: test "${GITHUB_ACTIONS}" = "true"
 
     terraform:
         runs-on: ubuntu-latest
@@ -79,9 +114,17 @@ jobs:
             - uses: actions/setup-node@v4
               with:
                   node-version-file: package.json
-            - run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
-            - run: npm run check:toolchain
-            - run: terraform fmt -check -recursive infra
-            - run: terraform -chdir=infra init -backend=false -input=false
-            - run: terraform -chdir=infra validate
-            - run: node --test tests/infra-deploy-policy-render.test.mjs
+            - name: Install pinned npm for Terraform
+              run: npm install --global npm@$(node -p "require('./package.json').engines.npm")
+            - name: Check pinned Terraform toolchain
+              run: npm run check:toolchain
+            - name: Format Terraform
+              run: terraform fmt -check -recursive infra
+            - name: Initialize Terraform
+              run: terraform -chdir=infra init -backend=false -input=false
+            - name: Validate Terraform
+              run: terraform -chdir=infra validate
+            - name: Test Terraform deploy policy
+              run: node --test tests/infra-deploy-policy-render.test.mjs
+            - name: Full Terraform validation complete
+              run: test "${GITHUB_ACTIONS}" = "true"

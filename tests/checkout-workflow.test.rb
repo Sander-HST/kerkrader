@@ -64,7 +64,7 @@ check(plan_steps[node_index].fetch("with").fetch("node-version-file") == "packag
   check(!step.key?("if") && !step["continue-on-error"], "deploy/plan: toolchain setup must not be skipped")
 end
 
-check(jobs.fetch("validate").fetch("needs") == "verify-release", "validation must follow release guard")
+check(jobs.fetch("validate").fetch("needs") == %w[verify-release evidence], "validation must follow release guard and evidence")
 check(jobs.fetch("validate").fetch("uses") == "./.github/workflows/validate.yml", "deployment must use local validation")
 %w[app terraform].each do |name|
   steps = checkout(validate.fetch("jobs").fetch(name), "validate/#{name}")
