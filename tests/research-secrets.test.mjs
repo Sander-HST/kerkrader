@@ -64,6 +64,7 @@ test("production secret supports issuance, bounded authentication and revocation
 		env: { ...process.env },
 		config: globalThis.useRuntimeConfig,
 		url: globalThis.getRequestURL,
+		now: Date.now,
 	};
 	let payload;
 	let calls = 0;
@@ -151,10 +152,37 @@ test("production secret supports issuance, bounded authentication and revocation
 		});
 		assert.equal(await mod.researchTokenPepperAvailable(event), true);
 		assert.ok((await mod.makeResearchToken(event, input)).token);
+
+		process.env.NODE_ENV = "production";
+		process.env.NUXT_RESEARCH_SECRET_ID = "research-test-secret";
+		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "research" });
+		const future = Date.now() + 600_000;
+		Date.now = () => future;
+		payload = new Error("provider-sensitive");
+		const callsBeforeOutage = calls;
+		const run = (headers) => mod.runResearchRequest(
+			{ ...event, headers },
+			{ action: "search", scope: "churches:read" },
+			async () => ({ result: ["unexpected"] }),
+		);
+		const authorization = ["Bearer", `kri_${"a".repeat(22)}.${"b".repeat(43)}`].join(" ");
+		await assert.rejects(run({}), { statusCode: 401 });
+		await assert.rejects(run({ authorization: "invalid" }), { statusCode: 401 });
+		globalThis.getRequestURL = () => new URL("https://example.test/?token=credential");
+		await assert.rejects(run({ authorization }), { statusCode: 400 });
+		assert.equal(calls, callsBeforeOutage);
+		globalThis.getRequestURL = () => new URL("https://example.test/api/integrations/research/churches");
+		for (let i = 0; i < 300; i++) {
+			await assert.rejects(run({ authorization }), { statusCode: 503 });
+		}
+		assert.equal(calls, callsBeforeOutage + 300);
+		await assert.rejects(run({ authorization }), { statusCode: 429 });
+		assert.equal(calls, callsBeforeOutage + 300);
 	} finally {
 		process.env = previous.env;
 		globalThis.useRuntimeConfig = previous.config;
 		globalThis.getRequestURL = previous.url;
+		Date.now = previous.now;
 		delete globalThis.__researchRecords;
 		delete globalThis.__researchAudits;
 		delete globalThis.__researchSecretFetch;

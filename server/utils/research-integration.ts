@@ -271,7 +271,6 @@ export async function readBoundedJsonBody(event: H3Event, maxBytes = 32 * 1024):
 
 async function authenticate(event: H3Event): Promise<ResearchPrincipal> {
 	assertTransport(event);
-	const { pepper } = await config(event);
 	const url = getRequestURL(event);
 	for (const key of url.searchParams.keys()) {
 		if (["token", "access_token", "authorization", "api_key"].includes(key.toLowerCase())) {
@@ -301,6 +300,7 @@ async function authenticate(event: H3Event): Promise<ResearchPrincipal> {
 		throw createError({ statusCode: 429, statusMessage: "Research integration admission limit exceeded." });
 	}
 	admissionCount += 1;
+	const { pepper } = await config(event);
 	let stored: Record<string, unknown> | undefined;
 	try {
 		stored = await getResearchIntegrationRecord(`token:${tokenId}`, event);
