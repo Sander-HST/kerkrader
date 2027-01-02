@@ -1,0 +1,61 @@
+name: Agent implementation task
+description: A bounded, reviewable task with explicit prerequisites and validation
+labels: ["agent:backlog"]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: Describe the observable outcome and why it is needed.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and ownership
+      description: List allowed files, contracts, accountable owner and intended base branch.
+    validations:
+      required: true
+  - type: textarea
+    id: exclusions
+    attributes:
+      label: Out of scope and approval boundaries
+      description: List protected changes, unresolved decisions and anything that requires separate approval.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and gates
+      description: List exact issue numbers (or None), required merged PRs, qualification evidence and human decisions. Add native blocked-by relationships after creating the issue. Distinguish parallel coordination from hard prerequisites.
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Proposed risk (maintainer review required)
+      options:
+        - Unclassified — needs maintainer review
+        - A0 — low risk
+        - A1 — conditional
+        - A2 — human approval
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Provide independently verifiable criteria. Do not waive project-specific gates.
+      placeholder: |
+        - [ ] Expected behavior demonstrated
+        - [ ] Existing contracts and guardrails preserved
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Required reading and validation
+      description: Link applicable AGENTS.md, ADRs and list exact local/CI validation commands and required evidence.
+    validations:
+      required: true

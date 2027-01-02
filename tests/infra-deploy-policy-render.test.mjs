@@ -85,6 +85,7 @@ test('rendered deployment managed policies preserve the original permissions and
     'data.aws_route53_zone.site.zone_id': 'Z'.repeat(32),
     'data.aws_iam_openid_connect_provider.github.arn': `arn:aws:iam::${account}:oidc-provider/token.actions.githubusercontent.com`,
     'data.aws_secretsmanager_secret.admin_session.arn': `arn:aws:secretsmanager:${region}:${account}:secret:${'s'.repeat(512)}-AbCdEf`,
+    'data.aws_secretsmanager_secret.research_pepper.arn': `arn:aws:secretsmanager:${region}:${account}:secret:${'r'.repeat(512)}-AbCdEf`,
     'local.name_prefix': prefix,
     'local.site_bucket': siteBucket,
     'local.media_bucket': mediaBucket,
@@ -168,26 +169,30 @@ output "inline" { value = { ${inlinePolicies.map(({ name }) => `"${name}" = json
     const terraform = process.env.TERRAFORM_BIN || 'terraform';
     const run = (...args) => execFileSync(terraform, args, { cwd: scratch, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     run('init', '-backend=false', '-input=false', '-no-color', `-plugin-dir=${path.join(root, 'infra/.terraform/providers')}`);
-    run('apply', '-auto-approve', '-input=false', '-no-color');
-    const outputs = JSON.parse(run('output', '-json'));
+    run('plan', '-out=policy.plan', '-input=false', '-refresh=false', '-no-color');
+    const outputs = JSON.parse(run('show', '-json', 'policy.plan')).planned_values.outputs;
     const original = outputs.baseline.value;
     const rendered = outputs.source.value;
     const partition = outputs.groups.value;
     const policies = outputs.policies.value;
-    assert.deepEqual(rendered, original);
+    const newSecretStatement = rendered.Statement.find((statement) => statement.Sid === 'ReadResearchPepperSecretMetadata');
+    assert.equal(newSecretStatement.Effect, 'Allow');
+    assert.deepEqual([newSecretStatement.Action].flat().sort(), ['secretsmanager:DescribeSecret', 'secretsmanager:GetResourcePolicy']);
+    assert.deepEqual([newSecretStatement.Resource].flat(), [refs['data.aws_secretsmanager_secret.research_pepper.arn']]);
+    assert.deepEqual(rendered.Statement.filter((statement) => statement.Sid !== 'ReadResearchPepperSecretMetadata'), original.Statement);
     assert.equal(original.Statement.length, 32);
     assert.deepEqual(Object.keys(partition).sort(), ['control_plane', 'data_control', 'delivery', 'runtime']);
     const attachmentCount = Object.keys(partition).length + 1;
     assert.equal(attachmentCount, 5);
     assert.ok(attachmentCount <= 10, 'deployment role exceeds the default IAM managed-policy attachment quota');
-    const expectedSids = original.Statement.map((statement) => statement.Sid);
+    const expectedSids = rendered.Statement.map((statement) => statement.Sid);
     assert.equal(new Set(expectedSids).size, expectedSids.length);
     const assigned = Object.values(partition).flat();
     assert.deepEqual([...assigned].sort(), [...expectedSids].sort(), 'groups must partition all original Sids exactly once');
     assert.deepEqual(Object.keys(policies).sort(), Object.keys(partition).sort());
     const renderedStatements = Object.values(policies).flatMap((policy) => policy.Statement);
     const bySid = (a, b) => a.Sid.localeCompare(b.Sid);
-    assert.deepEqual(renderedStatements.sort(bySid), [...original.Statement].sort(bySid));
+    assert.deepEqual(renderedStatements.sort(bySid), [...rendered.Statement].sort(bySid));
     const sizes = {};
     for (const [name, policy] of Object.entries(policies)) {
       assert.deepEqual(policy.Statement.map((statement) => statement.Sid).sort(), [...partition[name]].sort());

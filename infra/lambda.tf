@@ -37,6 +37,14 @@ resource "aws_lambda_function" "nitro" {
       NUXT_PUBLIC_DEV_GAME_RESET_ENABLED        = "false"
       NUXT_APP_URL                              = "https://${var.domain_name}"
       NUXT_ADMIN_SECRET_ID                      = data.aws_secretsmanager_secret.admin_session.arn
+      NUXT_RESEARCH_SECRET_ID                   = data.aws_secretsmanager_secret.research_pepper.arn
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = data.aws_secretsmanager_secret.research_pepper.arn != data.aws_secretsmanager_secret.admin_session.arn
+      error_message = "The research pepper and admin session must use separate secrets."
     }
   }
 

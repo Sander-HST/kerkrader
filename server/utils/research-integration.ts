@@ -14,6 +14,7 @@ import {
 	type ResearchAuditEvent,
 	type ResearchIdempotencyRecord,
 } from "../repositories/research-integrations";
+import { loadResearchPepper } from "./research-secrets";
 
 export const RESEARCH_SCOPES = [
 	"churches:read",
@@ -41,12 +42,17 @@ let admissionWindow = -1;
 let admissionCount = 0;
 const MAX_TOKEN_LOOKUPS_PER_MINUTE = 300;
 
-function config(event: H3Event) {
+async function config(event: H3Event) {
 	const runtime = useRuntimeConfig(event);
 	const table = runtime.dynamodbResearchIntegrationsTable;
+	if (typeof table !== "string" || !table.trim()) {
+		throw createError({ statusCode: 503, statusMessage: "Research integration is unavailable." });
+	}
+	const secretId = process.env.NUXT_RESEARCH_SECRET_ID;
+	if (secretId) return { table, pepper: await loadResearchPepper(secretId) };
 	const pepper = runtime.researchTokenPepper;
-	if (typeof table !== "string" || !table.trim() ||
-		typeof pepper !== "string" || pepper.length < 32 ||
+	if (process.env.NODE_ENV === "production" ||
+		typeof pepper !== "string" || pepper.replace(/\s/g, "").length < 32 ||
 		pepper !== process.env.NUXT_RESEARCH_TOKEN_PEPPER) {
 		throw createError({ statusCode: 503, statusMessage: "Research integration is unavailable." });
 	}
@@ -67,21 +73,15 @@ function assertTransport(event: H3Event): void {
 		}
 		const socket = event.node.req.socket as { encrypted?: boolean } | undefined;
 		const lambda = (event.node.req as typeof event.node.req & {
-			__unenv__?: { functionName?: unknown; awsRequestId?: unknown; invokedFunctionArn?: unknown };
+			__unenv__?: unknown;
 		}).__unenv__;
-		const trustedLambda = process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS === "aws-api-gateway" &&
-			typeof process.env.AWS_LAMBDA_FUNCTION_NAME === "string" &&
-			process.env.AWS_LAMBDA_FUNCTION_NAME.length > 0 &&
-			lambda?.functionName === process.env.AWS_LAMBDA_FUNCTION_NAME &&
-			typeof lambda.awsRequestId === "string" && lambda.awsRequestId.length > 0 &&
-			typeof lambda.invokedFunctionArn === "string" && lambda.invokedFunctionArn.startsWith("arn:aws:lambda:");
-		if (!socket?.encrypted && !trustedLambda) {
+		if (process.env.AWS_LAMBDA_FUNCTION_NAME || lambda !== undefined || socket?.encrypted !== true) {
 			throw createError({ statusCode: 503, statusMessage: "Research integration requires a trusted HTTPS transport." });
 		}
 		return;
 	}
 	if (origin.protocol !== "https:" &&
-		!(origin.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(origin.hostname))) {
+		!(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) {
 		throw createError({ statusCode: 503, statusMessage: "Research integration is unavailable." });
 	}
 }
@@ -166,11 +166,12 @@ export async function getIdempotentResult<T>(
 	requestHash: string,
 	event: H3Event,
 	now = Date.now(),
+	legacyRequestHash?: string,
 ): Promise<T | undefined> {
 	const id = researchIdempotencyId(tokenId, key);
 	const record = await getResearchIdempotencyRecord(id, event);
 	if (!record || record.expiresAt <= Math.floor(now / 1000)) return undefined;
-	if (record.requestHash !== requestHash) {
+	if (record.requestHash !== requestHash && (!legacyRequestHash || record.requestHash !== legacyRequestHash)) {
 		throw createError({ statusCode: 409, statusMessage: "Idempotency key was already used for a different request." });
 	}
 	return record.response as T;
@@ -270,7 +271,7 @@ export async function readBoundedJsonBody(event: H3Event, maxBytes = 32 * 1024):
 
 async function authenticate(event: H3Event): Promise<ResearchPrincipal> {
 	assertTransport(event);
-	const { pepper } = config(event);
+	const { pepper } = await config(event);
 	const url = getRequestURL(event);
 	for (const key of url.searchParams.keys()) {
 		if (["token", "access_token", "authorization", "api_key"].includes(key.toLowerCase())) {
@@ -418,11 +419,12 @@ export async function runResearchRequest<T>(
 	}
 }
 
-export function makeResearchToken(
+export async function makeResearchToken(
 	event: H3Event,
 	input: { name: string; scopes: ResearchScope[]; expiresAt: number; createdBy: string },
-): { item: Record<string, unknown>; token: string; id: string } {
-	const { pepper } = config(event);
+): Promise<{ item: Record<string, unknown>; token: string; id: string }> {
+	assertTransport(event);
+	const { pepper } = await config(event);
 	const id = `kri_${randomBytes(16).toString("base64url")}`;
 	const secret = randomBytes(32).toString("base64url");
 	const token = `${id}.${secret}`;
@@ -453,9 +455,10 @@ export function createResearchAuditEvent(
 	return auditEvent(serviceId, action, target, outcome, statusCode, now);
 }
 
-export function researchTokenPepperAvailable(event: H3Event): boolean {
+export async function researchTokenPepperAvailable(event: H3Event): Promise<boolean> {
 	try {
-		config(event);
+		assertTransport(event);
+		await config(event);
 		return true;
 	} catch {
 		return false;

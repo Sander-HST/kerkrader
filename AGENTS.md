@@ -70,3 +70,12 @@ Run `npm run check:toolchain` before dependency work; use `npm ci` for clean ins
 - Implement only the agreed scope and preserve existing behavior unless a change is required.
 - Run the smallest relevant validation commands and report exact commands/results. Never imply an unrun test, build, or deployment passed.
 - Before completion, report: (1) summary, (2) created/modified files, (3) decisions/deviations, (4) validation commands, (5) validation results, (6) limitations, (7) integration/conflict risks, and (8) remaining work. Separate verified facts from assumptions. See the [task template](docs/templates/agent-task.md).
+
+## Working on issues
+
+- Read the issue, native GitHub dependencies, relevant project instructions and current target branch. Wait for required changes and explicit qualification decisions; a closed issue or label alone is not proof of readiness. Use a focused branch, avoid overlapping work and coordinate shared contracts.
+- Implement the smallest complete change. Add focused tests and update only affected documentation or ADRs. Escalate consequential ambiguities, missing evidence, scope changes and new costs; report blockers rather than bypassing checks.
+- Open a PR with scope, linked issue, actual validation results, limitations and risks. An independent reviewer evaluates the current revision; address valid feedback and revalidate. Do not approve your own work or dismiss unresolved findings without evidence. If two repair attempts fail, report the blocker.
+- Use native GitHub relationships for explicit dependencies. Tracking issues are not implementation tasks. Propose follow-up issues when needed; create them only within authorized scope. Do not independently assign new tasks or close duplicates.
+- Existing labels remain useful: `agent:backlog` (queued), `agent:ready` (maintainer-approved), `agent:blocked`, `agent:needs-human`, `agent:tracking`; `risk:a0` (low), `risk:a1` (conditional), `risk:a2` (human decision). Do not self-authorize readiness or downgrade risk.
+- Follow existing GitHub review and branch protections. Agents must not merge, change repository/security settings, credentials or billing, or deploy without explicit maintainer authorization. Security, authentication, IAM, protected workflows, architecture, destructive migrations and production changes require explicit decisions. Native automation is configured by the maintainer, not by these instructions.
