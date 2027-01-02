@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -6,6 +7,45 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFile(path.join(ROOT, file), 'utf8');
+
+test('production plan and apply use the same persistent research ingress setting', async () => {
+  const workflow = await read('.github/workflows/deploy.yml');
+  const plan = workflow.match(/^  plan:\n([\s\S]*?)(?=^  apply:\n)/m)?.[1];
+  const apply = workflow.match(/^  apply:\n([\s\S]*)/m)?.[1];
+  assert.ok(plan && apply);
+  const setting = "TF_VAR_research_trusted_lambda_ingress_enabled: ${{ vars.RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED || 'false' }}";
+  for (const job of [plan, apply]) {
+    assert.match(job, /^    environment: production$/m);
+    assert.equal(job.split(setting).length - 1, 1);
+  }
+  assert.match(plan, /research_ingress_enabled: \$\{\{ steps\.research_ingress\.outputs\.enabled \}\}/);
+  assert.match(apply, /PLANNED_RESEARCH_INGRESS_ENABLED: \$\{\{ needs\.plan\.outputs\.research_ingress_enabled \}\}/);
+  assert.match(plan, /terraform -chdir=infra plan -input=false -out=\.\.\/\.deploy\/tfplan/);
+  assert.match(apply, /terraform -chdir=infra apply -input=false \.\.\/\.deploy\/tfplan/);
+  const planCheck = plan.match(/- name: Check production configuration\n        id: research_ingress\n        run: \|\n((?: {10}.*\n)+)/)?.[1];
+  const applyCheck = apply.match(/- name: Verify research ingress configuration matches plan\n        run: \|\n((?: {10}.*\n)+)/)?.[1];
+  assert.ok(planCheck && applyCheck);
+  assert.match(planCheck, /echo "enabled=\$TF_VAR_research_trusted_lambda_ingress_enabled" >> "\$GITHUB_OUTPUT"/);
+  assert.ok(apply.indexOf(applyCheck) < apply.indexOf('terraform -chdir=infra apply'));
+  const run = (script, value, planned = value) => spawnSync('bash', ['-e', '-c', script], {
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_OUTPUT: '/dev/null',
+      TF_STATE_BUCKET: 'test',
+      TF_VAR_github_oidc_provider_arn: 'test',
+      TF_VAR_budget_alert_email: 'test',
+      TF_VAR_research_trusted_lambda_ingress_enabled: value,
+      PLANNED_RESEARCH_INGRESS_ENABLED: planned,
+    },
+  }).status;
+  for (const value of ['false', 'true']) {
+    assert.equal(run(planCheck, value), 0);
+    assert.equal(run(applyCheck, value), 0);
+  }
+  for (const value of ['', 'TRUE', 'invalid', 'true\nfalse']) assert.notEqual(run(planCheck, value), 0);
+  assert.notEqual(run(applyCheck, 'false', 'true'), 0);
+  assert.notEqual(run(applyCheck, 'true', 'false'), 0);
+});
 
 function policyStatements(source, policyName) {
   const start = source.indexOf(`data "aws_iam_policy_document" "${policyName}"`);
