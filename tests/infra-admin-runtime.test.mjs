@@ -10,20 +10,20 @@ const read = (file) => readFile(path.join(ROOT, file), 'utf8');
 
 test('production plan and apply use the same persistent research ingress setting', async () => {
   const workflow = await read('.github/workflows/deploy.yml');
-  const plan = workflow.match(/^  plan:\n([\s\S]*?)(?=^  apply:\n)/m)?.[1];
-  const apply = workflow.match(/^  apply:\n([\s\S]*)/m)?.[1];
+  const plan = workflow.match(/^ {2}plan:\n([\s\S]*?)(?=^ {2}apply:\n)/m)?.[1];
+  const apply = workflow.match(/^ {2}apply:\n([\s\S]*)/m)?.[1];
   assert.ok(plan && apply);
   const setting = "TF_VAR_research_trusted_lambda_ingress_enabled: ${{ vars.RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED || 'false' }}";
   for (const job of [plan, apply]) {
-    assert.match(job, /^    environment: production$/m);
+    assert.match(job, /^ {4}environment: production$/m);
     assert.equal(job.split(setting).length - 1, 1);
   }
   assert.match(plan, /research_ingress_enabled: \$\{\{ steps\.research_ingress\.outputs\.enabled \}\}/);
   assert.match(apply, /PLANNED_RESEARCH_INGRESS_ENABLED: \$\{\{ needs\.plan\.outputs\.research_ingress_enabled \}\}/);
   assert.match(plan, /terraform -chdir=infra plan -input=false -out=\.\.\/\.deploy\/tfplan/);
   assert.match(apply, /terraform -chdir=infra apply -input=false \.\.\/\.deploy\/tfplan/);
-  const planCheck = plan.match(/- name: Check production configuration\n        id: research_ingress\n        run: \|\n((?: {10}.*\n)+)/)?.[1];
-  const applyCheck = apply.match(/- name: Verify research ingress configuration matches plan\n        run: \|\n((?: {10}.*\n)+)/)?.[1];
+  const planCheck = plan.match(/- name: Check production configuration\n {8}id: research_ingress\n {8}run: \|\n((?: {10}.*\n)+)/)?.[1];
+  const applyCheck = apply.match(/- name: Verify research ingress configuration matches plan\n {8}run: \|\n((?: {10}.*\n)+)/)?.[1];
   assert.ok(planCheck && applyCheck);
   assert.match(planCheck, /echo "enabled=\$TF_VAR_research_trusted_lambda_ingress_enabled" >> "\$GITHUB_OUTPUT"/);
   assert.ok(apply.indexOf(applyCheck) < apply.indexOf('terraform -chdir=infra apply'));
