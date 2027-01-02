@@ -91,6 +91,7 @@ jobs:
       id-token: write
     outputs:
       bundle_key: ${{ steps.bundle.outputs.key }}
+      research_ingress_enabled: ${{ steps.research_ingress.outputs.enabled }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-1' }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION || 'eu-west-1' }}
@@ -98,6 +99,7 @@ jobs:
       TF_VAR_github_oidc_subject: ${{ vars.AWS_GITHUB_OIDC_SUBJECT || 'repo:Sander-HST@244898903/kerkrader@1486887807:environment:production' }}
       TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
       TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_research_trusted_lambda_ingress_enabled: ${{ vars.RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED || 'false' }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
     steps:
       - uses: actions/checkout@v4
@@ -121,10 +123,16 @@ jobs:
       - run: npm run build:lambda
       - run: npm run generate:static
       - name: Check production configuration
+        id: research_ingress
         run: |
           test -n "$TF_STATE_BUCKET"
           test -n "$TF_VAR_github_oidc_provider_arn"
           test -n "$TF_VAR_budget_alert_email"
+          case "$TF_VAR_research_trusted_lambda_ingress_enabled" in
+            true|false) ;;
+            *) echo "RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED must be true or false" >&2; exit 1 ;;
+          esac
+          echo "enabled=$TF_VAR_research_trusted_lambda_ingress_enabled" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -163,8 +171,10 @@ jobs:
       TF_VAR_github_oidc_subject: ${{ vars.AWS_GITHUB_OIDC_SUBJECT || 'repo:Sander-HST@244898903/kerkrader@1486887807:environment:production' }}
       TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
       TF_VAR_terraform_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_research_trusted_lambda_ingress_enabled: ${{ vars.RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED || 'false' }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       BUNDLE_KEY: ${{ needs.plan.outputs.bundle_key }}
+      PLANNED_RESEARCH_INGRESS_ENABLED: ${{ needs.plan.outputs.research_ingress_enabled }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,6 +183,12 @@ jobs:
           GIT_DEFAULT_HASH: sha256
       - name: Verify checked-out event commit
         run: test -n "$GITHUB_SHA" && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify research ingress configuration matches plan
+        run: |
+          test "$TF_VAR_research_trusted_lambda_ingress_enabled" = "$PLANNED_RESEARCH_INGRESS_ENABLED" || {
+            echo "Research ingress configuration changed after planning; start a new deployment." >&2
+            exit 1
+          }
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3

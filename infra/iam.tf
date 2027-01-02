@@ -282,6 +282,15 @@ data "aws_iam_policy_document" "github_deploy" {
   }
 
   statement {
+    sid = "ManageNitroInvocationPolicy"
+    actions = [
+      "lambda:GetResourcePolicy",
+      "lambda:PutResourcePolicy",
+    ]
+    resources = [aws_lambda_function.nitro.arn]
+  }
+
+  statement {
     sid = "ReadLambdaExecutionRole"
     actions = [
       "iam:GetRole",
@@ -537,6 +546,7 @@ locals {
       "ManageHttpApi",
       "ManageLogs",
       "ManageMediaCleanupSchedule",
+      "ManageNitroInvocationPolicy",
       "ManageDnsRecords",
       "ReadDnsChanges",
       "ManageCertificate",

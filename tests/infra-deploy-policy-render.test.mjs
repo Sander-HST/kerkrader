@@ -105,6 +105,7 @@ test('rendered deployment managed policies preserve the original permissions and
     'aws_iam_role.github_deploy.arn': role('github-deploy'),
     'aws_iam_role.github_map_publisher.arn': role('github-map-publisher'),
     'aws_iam_policy.lambda_runtime_boundary.arn': `arn:aws:iam::${account}:policy/${prefix}-lambda-runtime-boundary`,
+    'aws_lambda_function.nitro.arn': `arn:aws:lambda:${region}:${account}:function:${prefix}-nitro`,
     'aws_cloudwatch_log_group.api.arn': log('api'),
     'aws_cloudwatch_log_group.lambda.arn': log('nitro'),
     'aws_cloudwatch_log_group.media_cleanup_lambda.arn': log('media-cleanup'),
@@ -179,7 +180,12 @@ output "inline" { value = { ${inlinePolicies.map(({ name }) => `"${name}" = json
     assert.equal(newSecretStatement.Effect, 'Allow');
     assert.deepEqual([newSecretStatement.Action].flat().sort(), ['secretsmanager:DescribeSecret', 'secretsmanager:GetResourcePolicy']);
     assert.deepEqual([newSecretStatement.Resource].flat(), [refs['data.aws_secretsmanager_secret.research_pepper.arn']]);
-    assert.deepEqual(rendered.Statement.filter((statement) => statement.Sid !== 'ReadResearchPepperSecretMetadata'), original.Statement);
+    const invocationPolicyStatement = rendered.Statement.find((statement) => statement.Sid === 'ManageNitroInvocationPolicy');
+    assert.equal(invocationPolicyStatement.Effect, 'Allow');
+    assert.deepEqual([invocationPolicyStatement.Action].flat().sort(), ['lambda:GetResourcePolicy', 'lambda:PutResourcePolicy']);
+    assert.deepEqual([invocationPolicyStatement.Resource].flat(), [`arn:aws:lambda:${region}:${account}:function:${prefix}-nitro`]);
+    assert.deepEqual(rendered.Statement.filter((statement) =>
+      !['ReadResearchPepperSecretMetadata', 'ManageNitroInvocationPolicy'].includes(statement.Sid)), original.Statement);
     assert.equal(original.Statement.length, 32);
     assert.deepEqual(Object.keys(partition).sort(), ['control_plane', 'data_control', 'delivery', 'runtime']);
     const attachmentCount = Object.keys(partition).length + 1;

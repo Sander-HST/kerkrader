@@ -116,6 +116,12 @@ variable "research_pepper_secret_name" {
   default     = "kerkrader/production/research-token-pepper"
 }
 
+variable "research_trusted_lambda_ingress_enabled" {
+  description = "Enable research traffic through the Lambda/API Gateway boundary only after the deployed invocation policy has been independently verified."
+  type        = bool
+  default     = false
+}
+
 variable "dynamodb_research_integrations_table_name" {
   description = "Name of the private service-token, rate-limit, idempotency, and audit table."
   type        = string

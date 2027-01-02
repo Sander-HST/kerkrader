@@ -14,6 +14,7 @@ dynamodb_churches_table_name     = "churches"
 dynamodb_sessions_table_name     = "game-sessions"
 dynamodb_challenges_table_name   = "daily-challenges"
 dynamodb_challenges_point_in_time_recovery_enabled = false
+research_trusted_lambda_ingress_enabled = false
 admin_secret_name                = "kerkrader/production/admin-session"
 dynamodb_research_integrations_table_name = "research-integrations"
 log_retention_days               = 14

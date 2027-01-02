@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -6,6 +7,45 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFile(path.join(ROOT, file), 'utf8');
+
+test('production plan and apply use the same persistent research ingress setting', async () => {
+  const workflow = await read('.github/workflows/deploy.yml');
+  const plan = workflow.match(/^ {2}plan:\n([\s\S]*?)(?=^ {2}apply:\n)/m)?.[1];
+  const apply = workflow.match(/^ {2}apply:\n([\s\S]*)/m)?.[1];
+  assert.ok(plan && apply);
+  const setting = "TF_VAR_research_trusted_lambda_ingress_enabled: ${{ vars.RESEARCH_TRUSTED_LAMBDA_INGRESS_ENABLED || 'false' }}";
+  for (const job of [plan, apply]) {
+    assert.match(job, /^ {4}environment: production$/m);
+    assert.equal(job.split(setting).length - 1, 1);
+  }
+  assert.match(plan, /research_ingress_enabled: \$\{\{ steps\.research_ingress\.outputs\.enabled \}\}/);
+  assert.match(apply, /PLANNED_RESEARCH_INGRESS_ENABLED: \$\{\{ needs\.plan\.outputs\.research_ingress_enabled \}\}/);
+  assert.match(plan, /terraform -chdir=infra plan -input=false -out=\.\.\/\.deploy\/tfplan/);
+  assert.match(apply, /terraform -chdir=infra apply -input=false \.\.\/\.deploy\/tfplan/);
+  const planCheck = plan.match(/- name: Check production configuration\n {8}id: research_ingress\n {8}run: \|\n((?: {10}.*\n)+)/)?.[1];
+  const applyCheck = apply.match(/- name: Verify research ingress configuration matches plan\n {8}run: \|\n((?: {10}.*\n)+)/)?.[1];
+  assert.ok(planCheck && applyCheck);
+  assert.match(planCheck, /echo "enabled=\$TF_VAR_research_trusted_lambda_ingress_enabled" >> "\$GITHUB_OUTPUT"/);
+  assert.ok(apply.indexOf(applyCheck) < apply.indexOf('terraform -chdir=infra apply'));
+  const run = (script, value, planned = value) => spawnSync('bash', ['-e', '-c', script], {
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_OUTPUT: '/dev/null',
+      TF_STATE_BUCKET: 'test',
+      TF_VAR_github_oidc_provider_arn: 'test',
+      TF_VAR_budget_alert_email: 'test',
+      TF_VAR_research_trusted_lambda_ingress_enabled: value,
+      PLANNED_RESEARCH_INGRESS_ENABLED: planned,
+    },
+  }).status;
+  for (const value of ['false', 'true']) {
+    assert.equal(run(planCheck, value), 0);
+    assert.equal(run(applyCheck, value), 0);
+  }
+  for (const value of ['', 'TRUE', 'invalid', 'true\nfalse']) assert.notEqual(run(planCheck, value), 0);
+  assert.notEqual(run(applyCheck, 'false', 'true'), 0);
+  assert.notEqual(run(applyCheck, 'true', 'false'), 0);
+});
 
 function policyStatements(source, policyName) {
   const start = source.indexOf(`data "aws_iam_policy_document" "${policyName}"`);
@@ -82,7 +122,7 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
     'github_assume_role', 'github_deploy', 'github_deploy_managed',
     'github_deploy_policy_read', 'github_map_publisher', 'github_map_publisher_assume_role',
     'lambda_assume_role', 'lambda_runtime', 'maps_read', 'media_cleanup_lambda_runtime',
-    'media_read', 'site_read',
+    'media_read', 'nitro_invocation', 'site_read',
   ].sort());
   const iam = await read('infra/iam.tf');
   assert.equal((source.match(/\bsource_policy_documents\s*=/g) ?? []).length, 1);
@@ -100,7 +140,11 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
   `.replace(/\s/g, ''));
 
   const targets = ['lambda:InvokeFunction', 'lambda:InvokeFunctionUrl', 'lambda:InvokeAsync'];
-  const actionLists = [...source.matchAll(/\bactions\s*=\s*\[([\s\S]*?)\]/g)];
+  const identityPolicySource = source.replace(
+    /^data "aws_iam_policy_document" "nitro_invocation" \{\n[\s\S]*?^\}/m,
+    ''
+  );
+  const actionLists = [...identityPolicySource.matchAll(/\bactions\s*=\s*\[([\s\S]*?)\]/g)];
   assert.ok(actionLists.length > 0);
   for (const [, list] of actionLists) {
     const actions = [...list.matchAll(/"([^"]+)"/g)].map(([, action]) => action);
@@ -113,12 +157,17 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
   }
 
   const permissions = [...source.matchAll(/^resource "aws_lambda_permission" "([^"]+)" \{\n([\s\S]*?)^\}/gm)];
-  assert.deepEqual(permissions.map(([, name]) => name).sort(), ['allow_media_cleanup_schedule', 'api']);
-  const api = permissions.find(([, name]) => name === 'api')[2];
-  assert.match(api, /^\s*action\s*=\s*"lambda:InvokeFunction"\s*$/m);
-  assert.match(api, /^\s*function_name\s*=\s*aws_lambda_function\.nitro\.function_name\s*$/m);
-  assert.match(api, /^\s*principal\s*=\s*"apigateway\.amazonaws\.com"\s*$/m);
-  assert.match(api, /^\s*source_arn\s*=\s*"\$\{aws_apigatewayv2_api\.http\.execution_arn\}\/\*\/\*"\s*$/m);
+  assert.deepEqual(permissions.map(([, name]) => name).sort(), ['allow_media_cleanup_schedule']);
+  const invocationPolicy = source.match(/^resource "aws_lambda_resource_policy" "api" \{\n([\s\S]*?)^\}/m);
+  assert.ok(invocationPolicy, 'Nitro invocation access must use a complete resource policy');
+  assert.match(invocationPolicy[1], /^\s*resource_arn\s*=\s*aws_lambda_function\.nitro\.arn\s*$/m);
+  assert.match(invocationPolicy[1], /^\s*prevent_destroy\s*=\s*true\s*$/m);
+  const nitroPermissionDocument = policyStatements(source, 'nitro_invocation');
+  assert.deepEqual(nitroPermissionDocument.map(({ sid }) => sid).sort(), [
+    'AllowApprovedHttpApi',
+    'DenyNonHttpApiInvocationPrincipals',
+    'DenyUnapprovedHttpApiSources',
+  ].sort());
   const cleanup = permissions.find(([, name]) => name === 'allow_media_cleanup_schedule')[2];
   assert.match(cleanup, /^\s*function_name\s*=\s*aws_lambda_function\.media_cleanup\.function_name\s*$/m);
 });
@@ -201,7 +250,9 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
   assert.match(lambda, /NUXT_RESEARCH_SECRET_ID\s+=\s+data\.aws_secretsmanager_secret\.research_pepper\.arn/);
   assert.match(lambda, /data\.aws_secretsmanager_secret\.research_pepper\.arn != data\.aws_secretsmanager_secret\.admin_session\.arn/);
   assert.doesNotMatch(lambda, /NUXT_RESEARCH_TOKEN_PEPPER\s*=/);
-  assert.doesNotMatch(lambda, /NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS\s*=/);
+  assert.match(lambda, /NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS\s*=\s*var\.research_trusted_lambda_ingress_enabled \? "aws-api-gateway" : "disabled"/);
+  assert.match(variables, /variable "research_trusted_lambda_ingress_enabled" \{\s+description\s+=\s+"[^"]+"\s+type\s+=\s+bool\s+default\s+=\s+false/s);
+  assert.match(tfvars, /research_trusted_lambda_ingress_enabled\s+=\s+false/);
   assert.match(locals, /data "aws_secretsmanager_secret" "research_pepper"/);
   assert.doesNotMatch(locals, /aws_secretsmanager_secret_version/);
   assert.match(lambda, /NUXT_APP_URL\s+=\s+"https:\/\/\$\{var\.domain_name\}"/);

@@ -38,6 +38,7 @@ resource "aws_lambda_function" "nitro" {
       NUXT_APP_URL                              = "https://${var.domain_name}"
       NUXT_ADMIN_SECRET_ID                      = data.aws_secretsmanager_secret.admin_session.arn
       NUXT_RESEARCH_SECRET_ID                   = data.aws_secretsmanager_secret.research_pepper.arn
+      NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS       = var.research_trusted_lambda_ingress_enabled ? "aws-api-gateway" : "disabled"
     }
   }
 
