@@ -91,7 +91,7 @@ data "aws_iam_policy_document" "nitro_invocation" {
       identifiers = ["*"]
     }
 
-    actions   = ["lambda:InvokeFunction"]
+    actions   = ["lambda:InvokeFunction", "lambda:InvokeAsync"]
     resources = [aws_lambda_function.nitro.arn]
 
     condition {

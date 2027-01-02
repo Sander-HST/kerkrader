@@ -38,7 +38,7 @@ function permitsInvocation(policy, resourceArn, { principalServiceName, sourceAr
   const isInvocationForFunction = (statement) =>
     [statement.Action].flat().includes('lambda:InvokeFunction') &&
     [statement.Resource].flat().some((arn) =>
-      resourceArn === arn || resourceArn.startsWith(`${arn}:`));
+      matches(arn, resourceArn));
   const denied = policy.Statement.some((statement) => {
     if (statement.Effect !== 'Deny' || !isInvocationForFunction(statement)) return false;
     if (statement.Condition.StringNotEquals?.['aws:PrincipalServiceName']) {
