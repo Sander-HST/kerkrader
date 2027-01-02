@@ -110,6 +110,12 @@ variable "admin_secret_name" {
   default     = "kerkrader/production/admin-session"
 }
 
+variable "research_pepper_secret_name" {
+  description = "Name of the separately pre-created Secrets Manager research token pepper secret."
+  type        = string
+  default     = "kerkrader/production/research-token-pepper"
+}
+
 variable "dynamodb_research_integrations_table_name" {
   description = "Name of the private service-token, rate-limit, idempotency, and audit table."
   type        = string

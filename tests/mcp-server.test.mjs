@@ -112,11 +112,16 @@ const token = "kri_test_service.sample_secret_for_redaction";
 
 test("credential store abstraction binds saved origins and never falls back on load failure", () => {
 	const stored = (data) => ({ exists: () => true, load: () => data });
-	for (const [mode, origin] of [["local", "http://127.0.0.1:4123"], ["production", "https://example.org"]]) {
+	for (const [mode, origin] of [
+		["local", "http://localhost:4123"],
+		["local", "http://127.0.0.1:4123"],
+		["local", "http://[::1]:4123"],
+		["production", "https://example.org"],
+	]) {
 		assert.deepEqual(loadConfiguration({}, stored({ mode, origin, token })), { origin, token });
 	}
 	for (const data of [
-		null, {}, { mode: "local", origin: "http://localhost:3000", token },
+		null, {},
 		{ mode: "local", origin: "http://example.org", token },
 		{ mode: "production", origin: "http://example.org", token },
 		{ mode: "production", origin: "https://example.org/path", token },
@@ -135,6 +140,31 @@ test("credential store abstraction binds saved origins and never falls back on l
 	assert.throws(() => loadConfiguration({}, { exists: () => false, load: () => { throw new Error("must not load"); } }), /mcp:setup/);
 });
 
+test("local credential origin binding keeps loopback host choices isolated", () => {
+	for (const origin of ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]) {
+		assert.deepEqual(loadConfiguration({
+			KERKRADER_RESEARCH_CREDENTIAL_SOURCE: "environment",
+			KERKRADER_RESEARCH_MODE: "local",
+			KERKRADER_RESEARCH_ORIGIN: origin,
+			KERKRADER_RESEARCH_TOKEN_ORIGIN: origin,
+			KERKRADER_RESEARCH_TOKEN: token,
+		}, { exists: () => false }), { origin, token });
+	}
+	for (const [origin, binding] of [
+		["http://localhost:3000", "http://127.0.0.1:3000"],
+		["http://127.0.0.1:3000", "http://[::1]:3000"],
+		["http://[::1]:3000", "http://localhost:3000"],
+	]) {
+		assert.throws(() => loadConfiguration({
+			KERKRADER_RESEARCH_CREDENTIAL_SOURCE: "environment",
+			KERKRADER_RESEARCH_MODE: "local",
+			KERKRADER_RESEARCH_ORIGIN: origin,
+			KERKRADER_RESEARCH_TOKEN_ORIGIN: binding,
+			KERKRADER_RESEARCH_TOKEN: token,
+		}, { exists: () => false }), /origin binding is invalid/);
+	}
+});
+
 const source = { id: "source-1", kind: "other", url: "http://example.org/source", title: null, attribution: null, license: null, retrievedAt: "2026-01-01T00:00:00.000Z" };
 const metadata = { verificationStatus: "unverified", osm: null, wikidataQid: { value: "Q123", verificationStatus: "verified", provenance: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: "kept" }] }, rijksmonumentId: null, sources: [source], retrievedAt: null, verifiedAt: null, fieldProvenance: { name: [{ sourceId: "source-1", retrievedAt: source.retrievedAt, verifiedAt: null, note: null }] } };
 const record = { id: "church-1", name: "Church", place: "Kerkrade", country: "Nederland", address: "", coordinates: { lat: 50.8, lng: 6.1 }, clue: "clue", historicalDescription: "history", difficulty: null, tags: [], status: "draft", version: 3, research: metadata };
@@ -151,9 +181,9 @@ async function withMock(fn, extraEnv = {}, options = {}) {
 		response.setHeader("content-type", "application/json");
 		handler(request, response);
 	});
-	await new Promise((resolve) => backend.listen(0, "127.0.0.1", resolve));
+	await new Promise((resolve) => backend.listen(0, options.backendHost || "127.0.0.1", resolve));
 	const address = backend.address();
-	const origin = `http://127.0.0.1:${address.port}`;
+	const origin = `http://${options.originHost || "127.0.0.1"}:${address.port}`;
 	await options.beforeConnect?.(origin);
 	const client = new Client({ name: "research-test", version: "1.0.0" });
 	const transport = new StdioClientTransport({
@@ -163,7 +193,7 @@ async function withMock(fn, extraEnv = {}, options = {}) {
 	});
 	try {
 		await client.connect(transport);
-		await fn({ client, requests, handle: (callback) => { handler = callback; } });
+		await fn({ client, requests, origin, handle: (callback) => { handler = callback; } });
 	} finally {
 		await client.close();
 		backend.closeAllConnections();
@@ -276,8 +306,17 @@ test("responses and bounded errors redact tokens and retain useful failure detai
 		assert.ok(!JSON.stringify(license).includes(token));
 		handle((_req, res) => res.writeHead(401).end("{}"));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /mcp:setup/);
+		handle((_req, res) => res.writeHead(403).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /lacks the required scope/);
+		handle((_req, res) => res.writeHead(404).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Church or draft not found/);
+		handle((_req, res) => res.writeHead(409).end("{}"));
+		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /draft version changed/);
+		handle((_req, res) => res.writeHead(422).end("{}"));
+		assert.match(JSON.stringify(await call(client, "import_church_photo", photoArgs)), /Commons license could not be verified/);
 		handle((_req, res) => res.writeHead(429, { "retry-after": "15" }).end(JSON.stringify({ message: token })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /Retry after 15 seconds/);
+		assert.ok(!JSON.stringify(await call(client, "get_church", { id: record.id })).includes(token));
 		handle((_req, res) => res.end(JSON.stringify({ data: "x".repeat(300000) })));
 		assert.match(JSON.stringify(await call(client, "get_church", { id: record.id })), /size limit/);
 	});
@@ -324,19 +363,35 @@ test("Windows protected setup and isolated plugin enforce credential binding and
 		});
 		assert.equal(status === 0, success, output);
 		assert.ok(!output.includes(token));
+		assert.ok(output.includes(`Target: local; origin: ${origin}.`), output);
 	};
 	try {
 		await cp(resolve("plugins/kerkrader-local"), installed, { recursive: true });
 		await mkdir(localData);
 		assert.match(run("Status").stdout, /not configured/);
 		const storedEnv = { LOCALAPPDATA: localData, KERKRADER_RESEARCH_CREDENTIAL_SOURCE: undefined, KERKRADER_RESEARCH_MODE: undefined, KERKRADER_RESEARCH_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN_ORIGIN: undefined, KERKRADER_RESEARCH_TOKEN: undefined };
-		await withMock(async ({ client, requests, handle }) => {
+		await withMock(async ({ client, requests, handle, origin }) => {
 			handle((_req, res) => res.end(JSON.stringify(record)));
 			assert.equal((await call(client, "get_church", { id: record.id })).isError, undefined);
 			assert.equal(requests.at(-1).authorization, ["Bearer", token].join(" "));
 			assert.ok(!(await readFile(store, "utf8")).includes(token));
-			assert.match(run("Status").stdout, /^Credential configured\.\s*$/);
-		}, storedEnv, { script: join(installed, "server.cjs"), beforeConnect: async (origin) => setup(origin) });
+			assert.match(run("Status").stdout, /Credential is configured in the local store/);
+			assert.ok(run("Status").stdout.includes(`Target: local; origin: ${origin}.`));
+			assert.match(run("Status").stdout, /API health was not checked/);
+			assert.equal(JSON.parse(run("Read").stdout).origin, origin);
+		}, storedEnv, {
+			script: join(installed, "server.cjs"),
+			backendHost: "::",
+			originHost: "localhost",
+			beforeConnect: async (origin) => {
+				const port = new URL(origin).port;
+				for (const host of ["127.0.0.1", "[::1]", "localhost"]) {
+					const selected = `http://${host}:${port}`;
+					await setup(selected);
+					assert.equal(JSON.parse(run("Read").stdout).origin, selected);
+				}
+			},
+		});
 		const original = await readFile(store);
 		await setup("http://127.0.0.1:1", false);
 		assert.deepEqual(await readFile(store), original);

@@ -70,6 +70,12 @@ data "aws_iam_policy_document" "lambda_runtime" {
     resources = [data.aws_secretsmanager_secret.admin_session.arn]
   }
 
+  statement {
+    sid       = "AccessResearchPepperSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [data.aws_secretsmanager_secret.research_pepper.arn]
+  }
+
 }
 
 resource "aws_iam_policy" "lambda_runtime_boundary" {
@@ -182,6 +188,12 @@ data "aws_iam_policy_document" "github_deploy" {
       "secretsmanager:GetResourcePolicy",
     ]
     resources = [data.aws_secretsmanager_secret.admin_session.arn]
+  }
+
+  statement {
+    sid       = "ReadResearchPepperSecretMetadata"
+    actions   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
+    resources = [data.aws_secretsmanager_secret.research_pepper.arn]
   }
 
   statement {
@@ -534,6 +546,7 @@ locals {
     data_control = [
       "ManageGameTables",
       "ReadAdminSessionSecretMetadata",
+      "ReadResearchPepperSecretMetadata",
       "ManageChallengePointInTimeRecovery",
       "ManageResearchPointInTimeRecovery",
       "ManageMediaCleanupPointInTimeRecovery",

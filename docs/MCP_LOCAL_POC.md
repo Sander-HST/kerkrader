@@ -37,7 +37,10 @@ peppers for each environment.
 
 On Windows, run `npm run mcp:setup` from the repository root. Select the local
 environment (the default) and its loopback HTTP origin, then enter the token at
-the masked prompt. Production must be explicitly selected, uses HTTPS, and
+the masked prompt. Local origins may use `localhost`, `127.0.0.1`, or `[::1]`;
+setup preserves the selected host instead of substituting another loopback
+address. These are distinct origins: a credential configured for one cannot be
+used with another. Production must be explicitly selected, uses HTTPS, and
 requires a separately issued production token. Production provisioning and
 HTTPS ingress must be verified separately as described in
 [Development](DEVELOPMENT.md#production-provisioning-status).
@@ -51,9 +54,17 @@ Keep the account and machine secure; do not weaken the host sandbox.
 
 With the selected API running, setup verifies the connection with an
 authenticated read (eight-second timeout, 256 KiB response limit; redirects
-are rejected) before replacing the stored configuration. A failed check
-leaves the previous credential intact. For a non-secret decryptability check
-or to remove the saved configuration, run:
+are rejected and the credential is never forwarded to another origin) before
+replacing the stored configuration. A failed check leaves the previous
+credential intact. Diagnostics distinguish an unreachable or timed-out origin,
+an invalid/revoked token, a missing `churches:read` scope, redirects, and an
+invalid health response, and identify the selected target and origin without
+printing the credential or response body. Successful setup also displays the
+target and origin saved.
+`npm run mcp:status` checks only whether the local DPAPI credential can be
+read, reports the saved target and exact origin, and does not expose a path or
+token. It does not contact the API or establish API health. Run setup to
+perform that health check. To remove the saved configuration, run:
 
 ```powershell
 npm run mcp:status
@@ -61,11 +72,11 @@ npm run mcp:remove
 ```
 
 Removal deletes the local credential only; revoke the token separately in the
-admin page. To rotate, issue a replacement with only the required scopes, repeat setup,
-verify the connection, and then revoke the old token in the admin page. Repeat
-setup to change the selected environment or origin. An expired, revoked,
-invalid or unreadable credential needs replacement; setup and status do not
-reveal the saved token.
+admin page. To rotate, issue a replacement with only the required scopes,
+repeat setup, verify the connection, and then revoke the old token in the admin
+page. Repeat setup to change the selected environment or exact origin. An
+expired, revoked, invalid or unreadable credential needs replacement; setup
+and status do not reveal the saved token.
 If organizational PowerShell execution policy blocks the script, obtain
 authorized signing or policy approval instead of bypassing that policy.
 
