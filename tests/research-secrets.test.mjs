@@ -139,6 +139,12 @@ test("production secret supports issuance, bounded authentication and revocation
 		assert.equal(await mod.researchTokenPepperAvailable(lambdaEvent), false);
 		globalThis.useRuntimeConfig = httpOrigin;
 		assert.equal(calls, callsBeforeUnready);
+		delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+		const insecureNonLambdaEvent = { node: { req: { socket: {} } }, headers: { "x-forwarded-proto": "https" } };
+		assert.equal(await mod.researchTokenPepperAvailable(insecureNonLambdaEvent), false);
+		await assert.rejects(mod.makeResearchToken(insecureNonLambdaEvent, input), { statusCode: 503 });
+		assert.equal(calls, callsBeforeUnready);
+		process.env.AWS_LAMBDA_FUNCTION_NAME = "test";
 
 		const callsBeforeMissingTable = calls;
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "" });

@@ -35,13 +35,27 @@ function permitsInvocation(policy, resourceArn, { principalServiceName, sourceAr
   const targetsWholeFunction = resourceArn === functionArn || resourceArn.startsWith(`${functionArn}:`);
   if (!targetsWholeFunction) return false;
 
-  const principalIsApiGateway = principalServiceName === 'apigateway.amazonaws.com';
-  const allowedSource = `${apiExecutionArn}/$default/*/*`;
-  if (!principalIsApiGateway || !matches(allowedSource, sourceArn)) return false;
+  const isInvocationForFunction = (statement) =>
+    [statement.Action].flat().includes('lambda:InvokeFunction') &&
+    [statement.Resource].flat().some((arn) =>
+      resourceArn === arn || resourceArn.startsWith(`${arn}:`));
+  const denied = policy.Statement.some((statement) => {
+    if (statement.Effect !== 'Deny' || !isInvocationForFunction(statement)) return false;
+    if (statement.Condition.StringNotEquals?.['aws:PrincipalServiceName']) {
+      const expected = [statement.Condition.StringNotEquals['aws:PrincipalServiceName']].flat();
+      if (principalServiceName === undefined || !expected.includes(principalServiceName)) return true;
+    }
+    if (statement.Condition.ArnNotLike?.['aws:SourceArn']) {
+      const expected = [statement.Condition.ArnNotLike['aws:SourceArn']].flat();
+      if (sourceArn === undefined || !expected.some((pattern) => matches(pattern, sourceArn))) return true;
+    }
+    return false;
+  });
+  if (denied) return false;
 
   return policy.Statement.some((statement) =>
     statement.Effect === 'Allow' &&
-    [statement.Action].flat().includes('lambda:InvokeFunction') &&
+    isInvocationForFunction(statement) &&
     statement.Principal?.Service === 'apigateway.amazonaws.com' &&
     [statement.Condition?.ArnLike?.['aws:SourceArn']].flat().some((pattern) => matches(pattern, sourceArn)));
 }
@@ -106,11 +120,11 @@ output "policy" { value = jsondecode(data.aws_iam_policy_document.nitro_invocati
     assert.equal(allow.Principal.Service, 'apigateway.amazonaws.com');
     assert.deepEqual([allow.Action].flat(), ['lambda:InvokeFunction']);
     assert.deepEqual([allow.Resource].flat(), [functionArn]);
-    assert.equal(allow.Condition.ArnLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/*`);
+    assert.equal(allow.Condition.ArnLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/api/*`);
     assert.equal(denyPrincipal.Effect, 'Deny');
     assert.equal(denyPrincipal.Condition.StringNotEquals['aws:PrincipalServiceName'], 'apigateway.amazonaws.com');
     assert.equal(denySource.Effect, 'Deny');
-    assert.equal(denySource.Condition.ArnNotLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/*`);
+    assert.equal(denySource.Condition.ArnNotLike['aws:SourceArn'], `${apiExecutionArn}/$default/*/api/*`);
     assert.ok(policy.Statement.every((statement) => [statement.Resource].flat().every((arn) => arn === functionArn)),
       'the unqualified policy must cover the whole function, including aliases and versions');
 
@@ -118,6 +132,8 @@ output "policy" { value = jsondecode(data.aws_iam_policy_document.nitro_invocati
       permitsInvocation(policy, resourceArn, { principalServiceName, sourceArn });
     assert.equal(invoke(functionArn, 'apigateway.amazonaws.com',
       `${apiExecutionArn}/$default/GET/api/integrations/research/churches`), true);
+    assert.equal(invoke(functionArn, 'apigateway.amazonaws.com',
+      `${apiExecutionArn}/$default/GET/churches`), false, 'non-API paths are denied');
     assert.equal(invoke(functionArn, 'apigateway.amazonaws.com', undefined), false, 'missing source ARN is denied');
     assert.equal(invoke(functionArn, 'apigateway.amazonaws.com',
       `${apiExecutionArn}/prod/GET/api/integrations/research/churches`), false, 'wrong stage is denied');

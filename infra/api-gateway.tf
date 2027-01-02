@@ -78,7 +78,7 @@ data "aws_iam_policy_document" "nitro_invocation" {
     condition {
       test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/*"]
+      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/api/*"]
     }
   }
 
@@ -116,7 +116,7 @@ data "aws_iam_policy_document" "nitro_invocation" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:SourceArn"
-      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/*"]
+      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/api/*"]
     }
   }
 }

@@ -114,7 +114,7 @@ assert_contains "$api_gateway" 'resource_arn = aws_lambda_function.nitro.arn'
 assert_contains "$api_gateway" 'prevent_destroy = true'
 assert_contains "$api_gateway" 'variable = "aws:PrincipalServiceName"'
 assert_contains "$api_gateway" 'variable = "aws:SourceArn"'
-assert_contains "$api_gateway" 'values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/*"]'
+assert_contains "$api_gateway" 'values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/api/*"]'
 
 assert_not_contains "$cloudfront" '"X-Forwarded-Proto"'
 assert_not_contains "$cloudfront" '"Host"'

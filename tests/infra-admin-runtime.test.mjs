@@ -82,7 +82,7 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
     'github_assume_role', 'github_deploy', 'github_deploy_managed',
     'github_deploy_policy_read', 'github_map_publisher', 'github_map_publisher_assume_role',
     'lambda_assume_role', 'lambda_runtime', 'maps_read', 'media_cleanup_lambda_runtime',
-    'media_read', 'site_read',
+    'media_read', 'nitro_invocation', 'site_read',
   ].sort());
   const iam = await read('infra/iam.tf');
   assert.equal((source.match(/\bsource_policy_documents\s*=/g) ?? []).length, 1);
@@ -100,7 +100,11 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
   `.replace(/\s/g, ''));
 
   const targets = ['lambda:InvokeFunction', 'lambda:InvokeFunctionUrl', 'lambda:InvokeAsync'];
-  const actionLists = [...source.matchAll(/\bactions\s*=\s*\[([\s\S]*?)\]/g)];
+  const identityPolicySource = source.replace(
+    /^data "aws_iam_policy_document" "nitro_invocation" \{\n[\s\S]*?^\}/m,
+    ''
+  );
+  const actionLists = [...identityPolicySource.matchAll(/\bactions\s*=\s*\[([\s\S]*?)\]/g)];
   assert.ok(actionLists.length > 0);
   for (const [, list] of actionLists) {
     const actions = [...list.matchAll(/"([^"]+)"/g)].map(([, action]) => action);
@@ -113,12 +117,17 @@ test('checked-in Lambda ingress and identity policies do not grant direct invoca
   }
 
   const permissions = [...source.matchAll(/^resource "aws_lambda_permission" "([^"]+)" \{\n([\s\S]*?)^\}/gm)];
-  assert.deepEqual(permissions.map(([, name]) => name).sort(), ['allow_media_cleanup_schedule', 'api']);
-  const api = permissions.find(([, name]) => name === 'api')[2];
-  assert.match(api, /^\s*action\s*=\s*"lambda:InvokeFunction"\s*$/m);
-  assert.match(api, /^\s*function_name\s*=\s*aws_lambda_function\.nitro\.function_name\s*$/m);
-  assert.match(api, /^\s*principal\s*=\s*"apigateway\.amazonaws\.com"\s*$/m);
-  assert.match(api, /^\s*source_arn\s*=\s*"\$\{aws_apigatewayv2_api\.http\.execution_arn\}\/\*\/\*"\s*$/m);
+  assert.deepEqual(permissions.map(([, name]) => name).sort(), ['allow_media_cleanup_schedule']);
+  const invocationPolicy = source.match(/^resource "aws_lambda_resource_policy" "api" \{\n([\s\S]*?)^\}/m);
+  assert.ok(invocationPolicy, 'Nitro invocation access must use a complete resource policy');
+  assert.match(invocationPolicy[1], /^\s*resource_arn\s*=\s*aws_lambda_function\.nitro\.arn\s*$/m);
+  assert.match(invocationPolicy[1], /^\s*prevent_destroy\s*=\s*true\s*$/m);
+  const nitroPermissionDocument = policyStatements(source, 'nitro_invocation');
+  assert.deepEqual(nitroPermissionDocument.map(({ sid }) => sid).sort(), [
+    'AllowApprovedHttpApi',
+    'DenyNonHttpApiInvocationPrincipals',
+    'DenyUnapprovedHttpApiSources',
+  ].sort());
   const cleanup = permissions.find(([, name]) => name === 'allow_media_cleanup_schedule')[2];
   assert.match(cleanup, /^\s*function_name\s*=\s*aws_lambda_function\.media_cleanup\.function_name\s*$/m);
 });
@@ -201,7 +210,9 @@ test('Secrets Manager value and auth fields are not Terraform inputs or Lambda e
   assert.match(lambda, /NUXT_RESEARCH_SECRET_ID\s+=\s+data\.aws_secretsmanager_secret\.research_pepper\.arn/);
   assert.match(lambda, /data\.aws_secretsmanager_secret\.research_pepper\.arn != data\.aws_secretsmanager_secret\.admin_session\.arn/);
   assert.doesNotMatch(lambda, /NUXT_RESEARCH_TOKEN_PEPPER\s*=/);
-  assert.doesNotMatch(lambda, /NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS\s*=/);
+  assert.match(lambda, /NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS\s*=\s*var\.research_trusted_lambda_ingress_enabled \? "aws-api-gateway" : "disabled"/);
+  assert.match(variables, /variable "research_trusted_lambda_ingress_enabled" \{\s+description\s+=\s+"[^"]+"\s+type\s+=\s+bool\s+default\s+=\s+false/s);
+  assert.match(tfvars, /research_trusted_lambda_ingress_enabled\s+=\s+false/);
   assert.match(locals, /data "aws_secretsmanager_secret" "research_pepper"/);
   assert.doesNotMatch(locals, /aws_secretsmanager_secret_version/);
   assert.match(lambda, /NUXT_APP_URL\s+=\s+"https:\/\/\$\{var\.domain_name\}"/);
