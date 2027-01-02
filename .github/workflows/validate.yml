@@ -84,4 +84,4 @@ jobs:
             - run: terraform fmt -check -recursive infra
             - run: terraform -chdir=infra init -backend=false -input=false
             - run: terraform -chdir=infra validate
-            - run: node --test tests/infra-deploy-policy-render.test.mjs
+            - run: node --test tests/infra-deploy-policy-render.test.mjs tests/infra-lambda-ingress-policy.test.mjs

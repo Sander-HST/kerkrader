@@ -71,11 +71,27 @@ function assertTransport(event: H3Event): void {
 		if (origin.protocol !== "https:") {
 			throw createError({ statusCode: 503, statusMessage: "Research integration requires an HTTPS production origin." });
 		}
+		const request = event.node.req as typeof event.node.req & {
+			__unenv__?: {
+				functionName?: unknown;
+				awsRequestId?: unknown;
+				getRemainingTimeInMillis?: unknown;
+			};
+		};
+		const lambdaContext = request.__unenv__;
+		if (process.env.AWS_LAMBDA_FUNCTION_NAME || lambdaContext !== undefined) {
+			if (process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS !== "aws-api-gateway" ||
+				!process.env.AWS_LAMBDA_FUNCTION_NAME ||
+				lambdaContext?.functionName !== process.env.AWS_LAMBDA_FUNCTION_NAME ||
+				typeof lambdaContext.awsRequestId !== "string" ||
+				!lambdaContext.awsRequestId ||
+				typeof lambdaContext.getRemainingTimeInMillis !== "function") {
+				throw createError({ statusCode: 503, statusMessage: "Research integration requires verified API Gateway/Lambda ingress readiness." });
+			}
+			return;
+		}
 		const socket = event.node.req.socket as { encrypted?: boolean } | undefined;
-		const lambda = (event.node.req as typeof event.node.req & {
-			__unenv__?: unknown;
-		}).__unenv__;
-		if (process.env.AWS_LAMBDA_FUNCTION_NAME || lambda !== undefined || socket?.encrypted !== true) {
+		if (socket?.encrypted !== true) {
 			throw createError({ statusCode: 503, statusMessage: "Research integration requires a trusted HTTPS transport." });
 		}
 		return;

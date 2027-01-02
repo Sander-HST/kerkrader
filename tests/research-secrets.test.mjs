@@ -99,29 +99,57 @@ test("production secret supports issuance, bounded authentication and revocation
 		assert.equal(await mod.researchTokenPepperAvailable(event), false);
 		process.env.NUXT_RESEARCH_SECRET_ID = "research-test-secret";
 		payload = JSON.stringify({ NUXT_RESEARCH_TOKEN_PEPPER: "s".repeat(64) });
+		const lambdaEvent = {
+			node: {
+				req: {
+					socket: {},
+					__unenv__: {
+						functionName: "test",
+						awsRequestId: "test-request",
+						getRemainingTimeInMillis: () => 1000,
+					},
+				},
+			},
+			headers: {},
+		};
 		const untrustedEvent = {
 			node: { req: { socket: {}, __unenv__: { functionName: "test", awsRequestId: "test", invokedFunctionArn: "arn:aws:lambda:region:account:function:test" } } },
 			headers: { "x-forwarded-proto": "https" },
 		};
-		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
 		process.env.AWS_LAMBDA_FUNCTION_NAME = "test";
-		const callsBeforeUntrusted = calls;
+		delete process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS;
+		const callsBeforeUnready = calls;
+		assert.equal(await mod.researchTokenPepperAvailable(lambdaEvent), false);
+		await assert.rejects(mod.makeResearchToken(lambdaEvent, input), { statusCode: 503 });
+		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "disabled";
+		assert.equal(await mod.researchTokenPepperAvailable({
+			...lambdaEvent,
+			headers: { "x-forwarded-proto": "https" },
+		}), false);
+		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
 		assert.equal(await mod.researchTokenPepperAvailable(untrustedEvent), false);
 		await assert.rejects(mod.makeResearchToken(untrustedEvent, input), { statusCode: 503 });
-		const forgedTls = { ...untrustedEvent, node: { req: { ...untrustedEvent.node.req, socket: { encrypted: true } } } };
-		assert.equal(await mod.researchTokenPepperAvailable(forgedTls), false);
-		await assert.rejects(mod.makeResearchToken(forgedTls, input), { statusCode: 503 });
-		assert.equal(calls, callsBeforeUntrusted);
-		delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+		const mismatchedContext = {
+			...lambdaEvent,
+			node: { req: { socket: { encrypted: true }, __unenv__: { ...lambdaEvent.node.req.__unenv__, functionName: "other" } } },
+		};
+		assert.equal(await mod.researchTokenPepperAvailable(mismatchedContext), false);
+		const httpOrigin = globalThis.useRuntimeConfig;
+		globalThis.useRuntimeConfig = () => ({ appURL: "http://example.test", dynamodbResearchIntegrationsTable: "research" });
+		assert.equal(await mod.researchTokenPepperAvailable(lambdaEvent), false);
+		globalThis.useRuntimeConfig = httpOrigin;
+		assert.equal(calls, callsBeforeUnready);
+
 		const callsBeforeMissingTable = calls;
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "" });
-		assert.equal(await mod.researchTokenPepperAvailable(event), false);
+		assert.equal(await mod.researchTokenPepperAvailable(lambdaEvent), false);
 		assert.equal(calls, callsBeforeMissingTable);
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "research" });
-		const issued = await mod.makeResearchToken(event, input);
+		assert.equal(await mod.researchTokenPepperAvailable(lambdaEvent), true);
+		const issued = await mod.makeResearchToken(lambdaEvent, input);
 		const afterIssue = calls;
 		globalThis.__researchRecords.set(issued.item.id, issued.item);
-		const request = { ...event, headers: { authorization: "Bearer " + issued.token } };
+		const request = { ...lambdaEvent, headers: { authorization: "Bearer " + issued.token } };
 		const read = () => mod.runResearchRequest(request, { action: "search", scope: "churches:read" }, async () => ({ result: ["bounded"] }));
 		await assert.rejects(mod.runResearchRequest({
 			node: untrustedEvent.node,
@@ -155,13 +183,15 @@ test("production secret supports issuance, bounded authentication and revocation
 
 		process.env.NODE_ENV = "production";
 		process.env.NUXT_RESEARCH_SECRET_ID = "research-test-secret";
+		process.env.AWS_LAMBDA_FUNCTION_NAME = "test";
+		process.env.NUXT_RESEARCH_TRUSTED_HTTPS_INGRESS = "aws-api-gateway";
 		globalThis.useRuntimeConfig = () => ({ appURL: "https://example.test", dynamodbResearchIntegrationsTable: "research" });
 		const future = Date.now() + 600_000;
 		Date.now = () => future;
 		payload = new Error("provider-sensitive");
 		const callsBeforeOutage = calls;
 		const run = (headers) => mod.runResearchRequest(
-			{ ...event, headers },
+			{ ...lambdaEvent, headers },
 			{ action: "search", scope: "churches:read" },
 			async () => ({ result: ["unexpected"] }),
 		);

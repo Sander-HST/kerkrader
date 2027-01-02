@@ -14,6 +14,8 @@ resource "aws_apigatewayv2_integration" "lambda" {
   integration_uri        = aws_lambda_function.nitro.invoke_arn
   payload_format_version = "2.0"
   timeout_milliseconds   = 29000
+
+  depends_on = [aws_lambda_resource_policy.api]
 }
 
 resource "aws_apigatewayv2_route" "root" {
@@ -60,10 +62,70 @@ resource "aws_apigatewayv2_stage" "default" {
   }
 }
 
-resource "aws_lambda_permission" "api" {
-  statement_id  = "AllowHttpApiInvoke"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.nitro.function_name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
+data "aws_iam_policy_document" "nitro_invocation" {
+  statement {
+    sid    = "AllowApprovedHttpApi"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["apigateway.amazonaws.com"]
+    }
+
+    actions   = ["lambda:InvokeFunction"]
+    resources = [aws_lambda_function.nitro.arn]
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/*"]
+    }
+  }
+
+  statement {
+    sid    = "DenyNonHttpApiInvocationPrincipals"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["lambda:InvokeFunction"]
+    resources = [aws_lambda_function.nitro.arn]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:PrincipalServiceName"
+      values   = ["apigateway.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid    = "DenyUnapprovedHttpApiSources"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["lambda:InvokeFunction"]
+    resources = [aws_lambda_function.nitro.arn]
+
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:SourceArn"
+      values   = ["${aws_apigatewayv2_api.http.execution_arn}/$default/*/*"]
+    }
+  }
+}
+
+resource "aws_lambda_resource_policy" "api" {
+  resource_arn = aws_lambda_function.nitro.arn
+  policy       = data.aws_iam_policy_document.nitro_invocation.json
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
